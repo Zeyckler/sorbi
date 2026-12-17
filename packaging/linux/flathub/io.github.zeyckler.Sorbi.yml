@@ -1,0 +1,42 @@
+# Flathub's build of Sorbi: from the source of a release tag, offline, with the crates listed in
+# cargo-sources.json (cargo-sources.py makes it from Cargo.lock). This file and cargo-sources.json
+# go into Flathub's repository for the app: see packaging/STORES.md.
+id: io.github.zeyckler.Sorbi
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: sorbi
+finish-args:
+  # X11 (XWayland on Wayland desktops): the only way to stay above other windows and keep a place
+  - --socket=x11
+  - --share=ipc
+  # graphics acceleration
+  - --device=dri
+  # system notifications, and the tray icon
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # read the buddy packs you drag onto the settings window
+  - --filesystem=home:ro
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/sorbi/cargo
+    CARGO_NET_OFFLINE: "true"
+modules:
+  - name: sorbi
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked --offline
+      - install -Dm755 target/release/sorbi /app/bin/sorbi
+      - install -Dm644 assets/sorbi.svg /app/share/icons/hicolor/scalable/apps/io.github.zeyckler.Sorbi.svg
+      - install -Dm644 packaging/linux/flatpak/sorbi.metainfo.xml /app/share/metainfo/io.github.zeyckler.Sorbi.metainfo.xml
+      - sed "s/^Icon=.*/Icon=io.github.zeyckler.Sorbi/" assets/sorbi.desktop > io.github.zeyckler.Sorbi.desktop
+      - install -Dm644 io.github.zeyckler.Sorbi.desktop /app/share/applications/io.github.zeyckler.Sorbi.desktop
+    sources:
+      - type: git
+        url: https://github.com/Zeyckler/sorbi.git
+        tag: v0.1.0
+        # commit: the tag's commit, once it exists (Flathub asks for both)
+      - cargo-sources.json

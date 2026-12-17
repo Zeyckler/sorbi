@@ -1,0 +1,69 @@
+[package]
+name = "sorbi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A little desktop buddy that reminds you to drink water"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/Zeyckler/sorbi"
+keywords = ["water", "hydration", "reminder", "desktop-pet", "egui"]
+categories = ["gui"]
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std", "serde"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit", "default_fonts", "links", "wayland", "x11"] }
+# Already built by eframe (PNG only): reads the pictures of buddy packs.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+notify-rust = "4.19.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+# Which language to speak at first: the system's.
+sys-locale = "0.3.2"
+# On Linux the KSNI backend talks to the tray (KDE's StatusNotifierItem) over D-Bus: no GTK needed.
+tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already built by eframe; only needed to ask for the X11 backend.
+winit = { version = "0.30.13", default-features = false, features = ["x11", "rwh_06"] }
+# Also already built by winit; used to keep the buddy out of the taskbar on X11.
+x11rb = "0.13.2"
+# Already built for the tray (ksni): asks the desktop portal for a light or dark look.
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Already built by eframe; only needed to hide the Dock icon.
+winit = { version = "0.30.13", default-features = false }
+
+# Linux packages, built by the release workflow (cargo deb, cargo generate-rpm).
+[package.metadata.deb]
+maintainer = "Sorbi contributors"
+copyright = "2026, Sorbi contributors"
+extended-description = """\
+A small always-on-top desktop buddy that reminds you to drink water, paced to your schedule. \
+It hides between glasses and lives in the system tray."""
+section = "utils"
+priority = "optional"
+# The program loads the graphics and X11 libraries at run time, so they are listed by hand.
+depends = "$auto, libgl1, libegl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0"
+assets = [
+    ["target/release/sorbi", "usr/bin/", "755"],
+    ["assets/sorbi.desktop", "usr/share/applications/", "644"],
+    ["assets/sorbi.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/icon.png", "usr/share/icons/hicolor/128x128/apps/sorbi.png", "644"],
+    ["README.md", "usr/share/doc/sorbi/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/sorbi", dest = "/usr/bin/sorbi", mode = "755" },
+    { source = "assets/sorbi.desktop", dest = "/usr/share/applications/sorbi.desktop", mode = "644" },
+    { source = "assets/sorbi.svg", dest = "/usr/share/icons/hicolor/scalable/apps/sorbi.svg", mode = "644" },
+    { source = "assets/icon.png", dest = "/usr/share/icons/hicolor/128x128/apps/sorbi.png", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/sorbi/README.md", mode = "644", doc = true },
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

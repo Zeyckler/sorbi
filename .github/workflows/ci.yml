@@ -1,0 +1,84 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+      # Starts the real app on a real desktop: it must save its state, stay alive and stay idle.
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./target/release/sorbi &
+          PID=$!
+          sleep 20
+          kill -0 $PID
+          test -f "$HOME/Library/Application Support/sorbi/state.json"
+          secs() { ps -o cputime= -p $PID | awk -F: '{ print $(NF-1) * 60 + $NF }'; }
+          C1=$(secs); sleep 30; C2=$(secs)
+          echo "CPU seconds in 30 s: $(echo "$C2 - $C1" | bc)"
+          test "$(echo "$C2 - $C1 < 3" | bc)" = 1
+          screencapture -x screenshot-macos.png || true
+          kill $PID
+
+      # Hosted Windows runners have no GPU, so use Mesa's software OpenGL next to the exe.
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $release = Invoke-RestMethod https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -like '*release-msvc.7z' } | Select-Object -First 1
+          Invoke-WebRequest $asset.browser_download_url -OutFile mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          Copy-Item mesa\x64\*.dll target\release\
+          $p = Start-Process -FilePath target\release\sorbi.exe -PassThru
+          Start-Sleep 20
+          if ($p.HasExited) { throw "the app exited with code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:APPDATA\sorbi\state.json")) { throw "no state.json" }
+          $c1 = (Get-Process -Id $p.Id).TotalProcessorTime.TotalSeconds
+          Start-Sleep 30
+          $c2 = (Get-Process -Id $p.Id).TotalProcessorTime.TotalSeconds
+          "CPU seconds in 30 s: $($c2 - $c1)"
+          if ($c2 - $c1 -gt 3) { throw "too much CPU while idle" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $img.Save("$PWD\screenshot-windows.png")
+          Stop-Process -Id $p.Id
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os != 'Linux'
+        with:
+          name: screenshot-${{ runner.os }}
+          path: screenshot-*.png
+          if-no-files-found: ignore

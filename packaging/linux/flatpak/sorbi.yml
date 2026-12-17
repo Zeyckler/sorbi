@@ -1,0 +1,37 @@
+# Flatpak manifest for the release bundle: make-flatpak.sh packs the release build
+# (target/release/sorbi), which it copies next to this file. Flathub builds from source instead:
+# packaging/linux/flathub/.
+id: io.github.zeyckler.Sorbi
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: sorbi
+finish-args:
+  # X11 (XWayland on Wayland desktops): the only way to stay above other windows and keep a place
+  - --socket=x11
+  - --share=ipc
+  # graphics acceleration
+  - --device=dri
+  # system notifications, and the tray icon
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # read the buddy packs you drag onto the settings window
+  - --filesystem=home:ro
+modules:
+  - name: sorbi
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 sorbi /app/bin/sorbi
+      - install -Dm644 sorbi.svg /app/share/icons/hicolor/scalable/apps/io.github.zeyckler.Sorbi.svg
+      - install -Dm644 sorbi.metainfo.xml /app/share/metainfo/io.github.zeyckler.Sorbi.metainfo.xml
+      - sed "s/^Icon=.*/Icon=io.github.zeyckler.Sorbi/" sorbi.desktop > app.desktop
+      - install -Dm644 app.desktop /app/share/applications/io.github.zeyckler.Sorbi.desktop
+    sources:
+      - type: file
+        path: sorbi
+      - type: file
+        path: sorbi.svg
+      - type: file
+        path: sorbi.desktop
+      - type: file
+        path: sorbi.metainfo.xml

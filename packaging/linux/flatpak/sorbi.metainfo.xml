@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for software centres (Flathub, Discover, GNOME Software). Add a <release>
+     for each new version: packaging/version.sh refuses to build a tag without one. -->
+<component type="desktop-application">
+  <id>io.github.zeyckler.Sorbi</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Sorbi</name>
+  <summary>A little desktop buddy that reminds you to drink water</summary>
+  <summary xml:lang="es">Una pequeña mascota de escritorio que te recuerda beber agua</summary>
+  <summary xml:lang="zh_CN">提醒你喝水的桌面小伙伴</summary>
+  <summary xml:lang="hi">डेस्कटॉप पर एक छोटा साथी जो आपको पानी पीना याद दिलाता है</summary>
+  <summary xml:lang="fr">Un petit compagnon de bureau qui te rappelle de boire de l'eau</summary>
+  <summary xml:lang="bn">ডেস্কটপের ছোট্ট সঙ্গী যে তোমাকে পানি খেতে মনে করিয়ে দেয়</summary>
+  <summary xml:lang="pt">Um pequeno companheiro de área de trabalho que lembra você de beber água</summary>
+  <summary xml:lang="ru">Маленький друг на рабочем столе, который напоминает пить воду</summary>
+  <summary xml:lang="id">Teman kecil di desktop yang mengingatkanmu minum air</summary>
+  <summary xml:lang="de">Ein kleiner Desktop-Begleiter, der dich ans Trinken erinnert</summary>
+  <summary xml:lang="ja">水を飲むことを思い出させてくれるデスクトップの相棒</summary>
+  <developer id="io.github.zeyckler">
+    <name>Sorbi contributors</name>
+  </developer>
+  <description>
+    <p>Sorbi lives in a corner of your screen, above your windows, and gets thirsty when you fall behind. Click it every time you drink a glass: it hides and comes back when the next one is due, going by your schedule.</p>
+    <p xml:lang="es">Sorbi vive en una esquina de la pantalla, por encima de tus ventanas, y se pone sediento cuando vas con retraso. Haz clic cada vez que bebas un vaso: se esconde y vuelve cuando toca el siguiente, según tu horario.</p>
+    <ul>
+      <li>A daily goal from European reference values, adjusted to your weight and age if you like</li>
+      <li xml:lang="es">Un objetivo diario a partir de los valores de referencia europeos, ajustado a tu peso y edad si quieres</li>
+      <li>Six buddies that show your progress, a different one every day if you like, and your own ones from buddy packs</li>
+      <li xml:lang="es">Seis compañeros que enseñan tu progreso, uno distinto cada día si quieres, y los tuyos propios con paquetes de compañero</li>
+      <li>Light or dark, in 11 languages</li>
+      <li xml:lang="es">Claro u oscuro, en 11 idiomas</li>
+      <li>Light on your computer: it sleeps whenever nothing moves</li>
+      <li xml:lang="es">Ligero: duerme siempre que nada se mueve</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.zeyckler.Sorbi.desktop</launchable>
+  <url type="homepage">https://github.com/Zeyckler/sorbi</url>
+  <url type="bugtracker">https://github.com/Zeyckler/sorbi/issues</url>
+  <url type="vcs-browser">https://github.com/Zeyckler/sorbi</url>
+  <url type="translate">https://github.com/Zeyckler/sorbi/tree/main/locales</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/Zeyckler/sorbi/main/docs/buddies.png</image>
+      <caption>The six buddies</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Zeyckler/sorbi/main/docs/progress.png</image>
+      <caption>The plant grows and the sea comes in as you drink</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Zeyckler/sorbi/main/docs/settings.png</image>
+      <caption>Your goal, your schedule and your buddy</caption>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>water</keyword>
+    <keyword>hydration</keyword>
+    <keyword>drink</keyword>
+    <keyword>reminder</keyword>
+    <keyword>desktop pet</keyword>
+  </keywords>
+  <branding>
+    <color type="primary" scheme_preference="light">#a8dcf5</color>
+    <color type="primary" scheme_preference="dark">#0f3d5c</color>
+  </branding>
+  <supports>
+    <control>pointing</control>
+  </supports>
+  <provides>
+    <binary>sorbi</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-17">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

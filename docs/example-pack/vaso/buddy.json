@@ -1,0 +1,53 @@
+{
+  "name": "Vaso",
+  "author": "Sorbi",
+  "moods": {
+    "happy": "happy.png",
+    "fine": "fine.png",
+    "thirsty": "thirsty.png",
+    "parched": "parched.png",
+    "done": "done.png",
+    "asleep": "asleep.png"
+  },
+  "blink": "blink.png",
+  "back": "back.png",
+  "front": "front.png",
+  "water": {
+    "container": [
+      [
+        -26.5,
+        -84
+      ],
+      [
+        26.5,
+        -84
+      ],
+      [
+        20.5,
+        -6.5
+      ],
+      [
+        -20.5,
+        -6.5
+      ]
+    ],
+    "empty": -7,
+    "full": -80,
+    "top": "#8EDCFA",
+    "bottom": "#1E8EE0"
+  },
+  "anchors": {
+    "sweat": [
+      31,
+      -78
+    ],
+    "zzz": [
+      27,
+      -88
+    ],
+    "pour": [
+      0,
+      -40
+    ]
+  }
+}

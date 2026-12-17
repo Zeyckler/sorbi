@@ -1,0 +1,204 @@
+name: Release
+
+# Push a tag such as v0.2.0 (matching the version in Cargo.toml) to build Sorbi's installers for
+# Windows, macOS and Linux and publish them as a GitHub release. Running this workflow by hand
+# (Actions, Release, Run workflow) builds them as downloadable artifacts only.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verify (fmt, clippy, test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/version.sh
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  linux:
+    name: Linux (.deb, .rpm, .tar.gz)
+    # Ubuntu 24.04 LTS (22.04 is deprecated on GitHub Actions).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - id: version
+        run: echo "version=$(packaging/version.sh)" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release --locked
+      - name: Packages
+        run: |
+          cargo install cargo-deb --version 3.8.0 --locked
+          cargo install cargo-generate-rpm --version 0.21.1 --locked
+          mkdir -p dist
+          cargo deb --no-build --output dist/
+          cargo generate-rpm --output dist/
+          packaging/linux/tarball.sh "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux
+          path: dist/*
+          if-no-files-found: error
+      # the same program goes into the Flatpak
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-program
+          path: target/release/sorbi
+          if-no-files-found: error
+
+  flatpak:
+    name: Linux (Flatpak)
+    needs: linux
+    runs-on: ubuntu-latest
+    container:
+      # flatpak-builder, with the Freedesktop runtime Sorbi runs on
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-program
+          path: target/release
+      - id: version
+        run: echo "version=$(packaging/version.sh)" >> "$GITHUB_OUTPUT"
+      - run: packaging/linux/make-flatpak.sh "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-flatpak
+          path: dist/*
+          if-no-files-found: error
+
+  snap:
+    name: Linux (Snap, ${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      # With this repository secret, a tag also publishes the snaps to the Snap Store's stable
+      # channel (packaging/STORES.md); without it they are only attached to the release.
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+    steps:
+      - uses: actions/checkout@v7
+      # refuses a tag that does not match Cargo.toml
+      - run: packaging/version.sh
+      - uses: snapcore/action-build@v1
+        id: build
+      - run: mkdir -p dist && cp "${{ steps.build.outputs.snap }}" dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-snap-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/v') && env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        uses: snapcore/action-publish@v1
+        with:
+          snap: ${{ steps.build.outputs.snap }}
+          release: stable
+
+  macos:
+    name: macOS (.dmg for Apple Silicon and Intel)
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - id: version
+        run: echo "version=$(packaging/version.sh)" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release --locked --target aarch64-apple-darwin
+      - run: cargo build --release --locked --target x86_64-apple-darwin
+      - run: packaging/macos/make-dmg.sh "${{ steps.version.outputs.version }}"
+        env:
+          BUNDLE_ID: io.github.${{ github.repository_owner }}.sorbi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (installer for x64 and ARM64, portable .zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - id: version
+        shell: bash
+        run: echo "version=$(packaging/version.sh)" >> "$GITHUB_OUTPUT"
+      # ARM64 is cross-compiled: the MSVC tools for it come with the runner's Visual Studio.
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - run: cargo build --release --locked --target aarch64-pc-windows-msvc
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc /Qp "/DAppVersion=${{ steps.version.outputs.version }}" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Portable .zip
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          foreach ($arch in @(@{ target = "x86_64-pc-windows-msvc"; name = "x64" }, @{ target = "aarch64-pc-windows-msvc"; name = "arm64" })) {
+            $dir = "target\sorbi-$version-windows-$($arch.name)"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "target\$($arch.target)\release\sorbi.exe", LICENSE-MIT, LICENSE-APACHE, README.md $dir
+            Compress-Archive -Path "$dir\*" -DestinationPath "dist\sorbi-$version-windows-$($arch.name).zip" -Force
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, linux, flatpak, snap, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "Sorbi ${TAG#v}" --generate-notes
+          gh release upload "$TAG" dist/* --clobber

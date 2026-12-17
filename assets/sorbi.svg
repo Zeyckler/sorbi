@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Plain paths only: KDE renders icons with Qt SVG (SVG Tiny), which has no clipPath. -->
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EEF9FF"/>
+      <stop offset="1" stop-color="#C6EBFB"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="140" x2="0" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#74D2F8"/>
+      <stop offset="1" stop-color="#2492E4"/>
+    </linearGradient>
+  </defs>
+  <path d="M121.5 25.4 A8 8 0 0 1 134.5 25.4 L194.9 110.6 A82 82 0 1 1 61.1 110.6 Z" fill="url(#glass)"/>
+  <path d="M48 140 L208 140 A82 82 0 1 1 48 140 Z" fill="url(#water)"/>
+  <path d="M48 140 L208 140 L209.3 147 L46.7 147 Z" fill="#FFFFFF" fill-opacity="0.3"/>
+  <path d="M121.5 25.4 A8 8 0 0 1 134.5 25.4 L194.9 110.6 A82 82 0 1 1 61.1 110.6 Z" fill="none" stroke="#2C86CC" stroke-width="9" stroke-linejoin="round"/>
+  <ellipse cx="86" cy="104" rx="10" ry="21" transform="rotate(24 86 104)" fill="#FFFFFF" fill-opacity="0.8"/>
+  <ellipse cx="88" cy="181" rx="13" ry="8" fill="#FF7F9E" fill-opacity="0.45"/>
+  <ellipse cx="168" cy="181" rx="13" ry="8" fill="#FF7F9E" fill-opacity="0.45"/>
+  <ellipse cx="100" cy="160" rx="11" ry="14.5" fill="#1B2F45"/>
+  <ellipse cx="156" cy="160" rx="11" ry="14.5" fill="#1B2F45"/>
+  <circle cx="96" cy="154" r="4.5" fill="#FFFFFF"/>
+  <circle cx="152" cy="154" r="4.5" fill="#FFFFFF"/>
+  <path d="M116 184 Q128 198 140 184 Z" fill="#6A2438" stroke="#6A2438" stroke-width="4" stroke-linejoin="round"/>
+</svg>

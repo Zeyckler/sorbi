@@ -1,0 +1,53 @@
+# Snap package, for the Snap Store (Ubuntu's App Center, Discover on Kubuntu). Build it with
+# `snapcraft` from the repository's root. The release workflow builds it for amd64 and arm64 and,
+# with a SNAPCRAFT_STORE_CREDENTIALS secret, publishes it: see packaging/STORES.md.
+name: sorbi
+title: Sorbi
+summary: A little desktop buddy that reminds you to drink water
+description: |
+  Sorbi lives in a corner of your screen, above your windows, and gets thirsty when you fall
+  behind. Click it every time you drink a glass: it hides and comes back when the next one is due,
+  going by your schedule.
+
+  * A daily goal from European reference values, adjusted to your weight and age if you like
+  * Six buddies that show your progress, a different one every day if you like, and your own
+    ones from buddy packs
+  * Light or dark, in 11 languages
+  * Light on your computer: it sleeps whenever nothing moves
+adopt-info: sorbi
+base: core24
+grade: stable
+confinement: strict
+license: MIT OR Apache-2.0
+icon: assets/sorbi.svg
+website: https://github.com/Zeyckler/sorbi
+source-code: https://github.com/Zeyckler/sorbi
+issues: https://github.com/Zeyckler/sorbi/issues
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  sorbi:
+    command: bin/sorbi
+    desktop: usr/share/applications/sorbi.desktop
+    # graphics, X11 and Wayland, the desktop portal (light or dark look) and notifications
+    extensions: [gnome]
+    plugs:
+      # the tray icon (StatusNotifierItem and its menu)
+      - unity7
+      # buddy packs dragged in from your home folder
+      - home
+
+parts:
+  sorbi:
+    plugin: rust
+    source: .
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+    override-build: |
+      craftctl default
+      install -Dm644 assets/sorbi.desktop "$CRAFT_PART_INSTALL/usr/share/applications/sorbi.desktop"
+      sed -i 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.svg|' "$CRAFT_PART_INSTALL/usr/share/applications/sorbi.desktop"
