@@ -808,41 +808,41 @@ fn cat(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     let cx = -10.0;
     let (fur, fur_low, line, cream) = (rgb(0xFFE2B5), rgb(0xF4AB60), rgb(0xA65E2E), rgb(0xFFF7EA));
     let level = glass_of_water(pen, p, water);
-    // soft rounded plush ears behind the head
+    // cute angled rounded cat ears behind the head
     for side in [-1.0f32, 1.0] {
-        let tip = vec2(cx + side * 16.5, -77.5);
-        let base = vec2(cx + side * 9.5, -55.5);
-        let ear = capsule_drop(tip, 4.2, base, 10.0);
+        let tip = vec2(cx + side * 21.5, -70.0);
+        let base = vec2(cx + side * 12.5, -51.0);
+        let ear = capsule_drop(tip, 3.2, base, 11.0);
         pen.fill(&ear, fur);
         pen.outline(&ear, 2.5, line);
-        let inner = capsule_drop(vec2(cx + side * 15.5, -74.0), 2.1, vec2(cx + side * 10.0, -57.5), 5.6);
+        let inner = capsule_drop(vec2(cx + side * 19.5, -66.5), 1.6, vec2(cx + side * 12.8, -53.5), 6.0);
         pen.fill(&inner, rgb(0xFFB0C0));
     }
-    // plump mochi sitting body
-    let body = drop_shape(vec2(cx, -41.5), 24.0, vec2(cx, -27.5), 26.5);
+    // plump chubby mochi kitty body
+    let body = ellipse(vec2(cx, -30.5), vec2(29.0, 27.5), 0.0);
     pen.gradient(&body, fur, fur_low);
     // soft top-left gloss on the head
-    pen.line(&arc(vec2(cx, -41.5), vec2(18.5, 18.5), PI * 1.18, PI * 1.42), 2.8, rgba(SHINE, 95));
+    pen.line(&arc(vec2(cx, -30.5), vec2(22.0, 21.0), PI * 1.18, PI * 1.42), 2.8, rgba(SHINE, 95));
     // tabby forehead stripes and cheek ticks
-    for (dx, len) in [(-5.5f32, 4.5f32), (0.0, 5.8), (5.5, 4.5)] {
-        pen.line(&[vec2(cx + dx, -64.5), vec2(cx + dx * 0.85, -64.5 + len)], 2.4, rgb(0xDC873E));
+    for (dx, len) in [(-5.8f32, 4.5f32), (0.0, 6.0), (5.8, 4.5)] {
+        pen.line(&[vec2(cx + dx, -57.0), vec2(cx + dx * 0.85, -57.0 + len)], 2.4, rgb(0xDC873E));
     }
     for side in [-1.0f32, 1.0] {
         for dy in [-2.5f32, 2.2] {
-            pen.line(&[vec2(cx + side * 23.5, -40.5 + dy), vec2(cx + side * 18.5, -39.8 + dy)], 2.0, rgba(0xDC873E, 190));
+            pen.line(&[vec2(cx + side * 26.5, -36.0 + dy), vec2(cx + side * 20.5, -35.2 + dy)], 2.0, rgba(0xDC873E, 190));
         }
     }
     pen.outline(&body, 2.5, line);
-    // cozy cream belly & muzzle oval
-    pen.fill(&ellipse(vec2(cx, -20.0), vec2(17.5, 13.5), 0.0), cream);
-    // fluffy curled tail on the right
+    // cozy cream belly oval
+    pen.fill(&ellipse(vec2(cx, -18.5), vec2(18.5, 13.5), 0.0), cream);
+    // fluffy curled tail on the right with a cream tip
     let wag = (p.time * 10.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 2.2;
-    let tail = [vec2(14.5, -20.0), vec2(22.5 + wag, -13.0), vec2(21.0 + wag * 0.5, -5.5), vec2(10.0, -3.5)];
-    pen.line(&tail, 9.2, line);
-    pen.line(&tail, 5.2, fur_low);
-    pen.dot(tail[0], 2.7, cream);
+    let tail = [vec2(10.0, -3.8), vec2(21.0 + wag * 0.5, -6.0), vec2(22.5 + wag, -13.5), vec2(17.5 + wag * 0.6, -21.0)];
+    pen.line(&tail, 9.0, line);
+    pen.line(&tail, 5.0, fur_low);
+    pen.dot(tail[3], 2.5, cream);
     // plump little paws tucked in front
-    for x in [cx - 10.0, cx + 10.0] {
+    for x in [cx - 10.5, cx + 10.5] {
         let paw = ellipse(vec2(x, -4.6), vec2(7.0, 4.4), 0.0);
         pen.fill(&paw, cream);
         pen.outline(&paw, 2.1, line);
@@ -852,14 +852,14 @@ fn cat(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     // warm, soft whiskers
     for side in [-1.0f32, 1.0] {
         for dy in [-1.8f32, 2.0] {
-            pen.line(&[vec2(cx + side * 13.5, -33.0 + dy * 0.6), vec2(cx + side * 23.0, -34.0 + dy * 1.5)], 1.4, rgba(0x8F5127, 175));
+            pen.line(&[vec2(cx + side * 14.5, -30.5 + dy * 0.6), vec2(cx + side * 25.0, -31.5 + dy * 1.5)], 1.4, rgba(0x8F5127, 175));
         }
     }
-    face(pen, Face { c: vec2(cx, -40.5), gap: 10.8, k: 0.94, cat_mouth: true }, p);
+    face(pen, Face { c: vec2(cx, -38.0), gap: 11.2, k: 0.94, cat_mouth: true }, p);
     // tiny rounded pink nose
-    pen.fill(&ellipse(vec2(cx, -35.8), vec2(2.4, 1.7), 0.0), rgb(0xF27D98));
-    pen.dot(vec2(cx - 0.7, -36.3), 0.55, rgba(SHINE, 200));
-    Anchors { sweat: vec2(15.0, -65.0), zzz: vec2(22.0, -68.0), top: -82.0, pour: vec2(37.5, level), dry: false }
+    pen.fill(&ellipse(vec2(cx, -33.3), vec2(2.4, 1.7), 0.0), rgb(0xF27D98));
+    pen.dot(vec2(cx - 0.7, -33.8), 0.55, rgba(SHINE, 200));
+    Anchors { sweat: vec2(15.0, -60.0), zzz: vec2(22.0, -64.0), top: -74.0, pour: vec2(37.5, level), dry: false }
 }
 
 /// The cozy rounded glass of water next to Michi and Guagua: the progress. Returns the water's level.
