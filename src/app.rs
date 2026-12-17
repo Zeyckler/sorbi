@@ -763,17 +763,91 @@ impl App {
         });
     }
     fn settings_ui(&mut self, ui: &mut egui::Ui, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64) {
-        let accent = ui.visuals().selection.bg_fill;
-        let on_accent = ui.visuals().selection.stroke.color;
-        let weak = ui.visuals().weak_text_color();
-        let glass = self.saved.glass_ml;
+        self.take_drops(ui.ctx(), t);
+        let avail = ui.available_width();
+        let content_w = avail.min(MAX_SETTINGS_W);
+        let pad = ((avail - content_w) / 2.0).max(0.0);
+        if pad > 0.5 {
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.allocate_ui_with_layout(vec2(content_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(content_w);
+                    self.settings_body(ui, st, pose, now, t);
+                });
+            });
+        } else {
+            self.settings_body(ui, st, pose, now, t);
+        }
+    }
+
+    fn settings_body(&mut self, ui: &mut egui::Ui, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64) {
         let width = ui.available_width();
         let gap = ui.spacing().item_spacing.x;
-        self.take_drops(ui.ctx(), t);
+        let cols = settings_columns(width);
         if ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {
             callout(ui, tr("Suéltalo para añadir este compañero"), "");
         }
+        self.settings_header(ui, st, pose, now, t, cols > 1);
+        match cols {
+            1 => {
+                self.settings_buddy(ui, st, pose, now, t, true);
+                self.settings_profile(ui, true);
+                self.settings_schedule(ui, true);
+                self.settings_reminders(ui, true);
+                self.settings_language(ui, true);
+            }
+            2 => {
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(6.0);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.x = COL_GAP;
+                    ui.columns(2, |cols| {
+                        cols[0].spacing_mut().item_spacing.x = gap;
+                        cols[1].spacing_mut().item_spacing.x = gap;
+                        self.settings_buddy(&mut cols[0], st, pose, now, t, false);
+                        self.settings_reminders(&mut cols[0], true);
+                        self.settings_language(&mut cols[0], true);
+                        self.settings_profile(&mut cols[1], false);
+                        self.settings_schedule(&mut cols[1], true);
+                    });
+                });
+            }
+            _ => {
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(6.0);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.x = COL_GAP;
+                    ui.columns(3, |cols| {
+                        cols[0].spacing_mut().item_spacing.x = gap;
+                        cols[1].spacing_mut().item_spacing.x = gap;
+                        cols[2].spacing_mut().item_spacing.x = gap;
+                        self.settings_buddy(&mut cols[0], st, pose, now, t, false);
+                        self.settings_profile(&mut cols[1], false);
+                        self.settings_reminders(&mut cols[1], true);
+                        self.settings_schedule(&mut cols[2], false);
+                        self.settings_language(&mut cols[2], true);
+                    });
+                });
+            }
+        }
+        self.settings_footer(ui, cols > 1);
+    }
 
+    fn theme_toggle(&mut self, ui: &mut egui::Ui) {
+        if theme_switch(ui).clicked() {
+            let ctx = ui.ctx();
+            let system = ctx.system_theme().unwrap_or_else(|| ctx.options(|o| o.fallback_theme));
+            self.saved.dark = switched_look(ctx.theme(), system);
+            ctx.set_theme(theme_preference(self.saved.dark));
+        }
+    }
+
+    fn settings_summary(&mut self, ui: &mut egui::Ui, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64, show_theme: bool) {
+        let accent = ui.visuals().selection.bg_fill;
+        let weak = ui.visuals().weak_text_color();
+        let glass = self.saved.glass_ml;
         ui.horizontal(|ui| {
             let (rect, resp) = ui.allocate_exact_size(Vec2::splat(112.0), Sense::click());
             buddy::paint(ui.painter(), rect, self.look(), pose, &self.water, &self.fish);
@@ -784,14 +858,9 @@ impl App {
                 let title = if self.saved.schedule.share() < 1.0 { tr("Tu jornada") } else { tr("Hoy") };
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(title).color(weak));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme_switch(ui).clicked() {
-                            let ctx = ui.ctx();
-                            let system = ctx.system_theme().unwrap_or_else(|| ctx.options(|o| o.fallback_theme));
-                            self.saved.dark = switched_look(ctx.theme(), system);
-                            ctx.set_theme(theme_preference(self.saved.dark));
-                        }
-                    });
+                    if show_theme {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.theme_toggle(ui));
+                    }
                 });
                 ui.label(
                     RichText::new(trf("{drunk} de {goal}", &[("drunk", &liters(st.drunk)), ("goal", &liters(st.goal))]))
@@ -819,35 +888,81 @@ impl App {
                 }
             });
         });
-        ui.add_space(4.0);
-        let third = vec2((width - 2.0 * gap) / 3.0, ROW_H);
-        ui.horizontal(|ui| {
-            let drink = egui::Button::new(RichText::new(trf("Beber {ml} ml", &[("ml", &glass)])).color(on_accent)).fill(accent).min_size(third);
-            if ui.add(drink).clicked() {
-                self.drink(glass, t);
-            }
-            if ui.add_enabled(self.last_drink().is_some(), egui::Button::new(tr("Deshacer")).min_size(third)).clicked() {
-                self.undo(t);
-            }
-            let question =
-                if self.saved.schedule.share() < 1.0 { tr("¿Poner a 0 lo que has bebido en esta jornada?") } else { tr("¿Poner a 0 lo que has bebido hoy?") };
-            let reset = ui.add_enabled(st.drunk > 0, egui::Button::new(tr("Reiniciar")).min_size(third));
-            egui::Popup::menu(&reset).style(theme::menu).show(|ui| {
-                // lined up with the words of the button under it
-                egui::Frame::new().inner_margin(ui.spacing().button_padding).show(ui, |ui| ui.label(question));
-                if ui.button(tr("Sí, poner a 0")).clicked() {
-                    self.reset(t);
-                    ui.close();
-                }
-            });
-        });
+    }
 
+    fn undo_and_reset(&mut self, ui: &mut egui::Ui, st: &Status, t: f64, size: Vec2) {
+        if ui.add_enabled(self.last_drink().is_some(), egui::Button::new(tr("Deshacer")).min_size(size)).clicked() {
+            self.undo(t);
+        }
+        let question =
+            if self.saved.schedule.share() < 1.0 { tr("¿Poner a 0 lo que has bebido en esta jornada?") } else { tr("¿Poner a 0 lo que has bebido hoy?") };
+        let reset = ui.add_enabled(st.drunk > 0, egui::Button::new(tr("Reiniciar")).min_size(size));
+        egui::Popup::menu(&reset).style(theme::menu).show(|ui| {
+            // lined up with the words of the button under it
+            egui::Frame::new().inner_margin(ui.spacing().button_padding).show(ui, |ui| ui.label(question));
+            if ui.button(tr("Sí, poner a 0")).clicked() {
+                self.reset(t);
+                ui.close();
+            }
+        });
+    }
+
+    fn settings_header(&mut self, ui: &mut egui::Ui, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64, wide: bool) {
+        let accent = ui.visuals().selection.bg_fill;
+        let on_accent = ui.visuals().selection.stroke.color;
+        let glass = self.saved.glass_ml;
+        let width = ui.available_width();
+        let gap = ui.spacing().item_spacing.x;
+        if wide {
+            let actions_w = 270.0;
+            let left_w = (width - actions_w - COL_GAP).max(300.0);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = COL_GAP;
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(vec2(left_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.set_width(left_w);
+                        self.settings_summary(ui, st, pose, now, t, false);
+                    });
+                    ui.allocate_ui_with_layout(vec2(actions_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.set_width(actions_w);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.theme_toggle(ui));
+                        let drink = egui::Button::new(RichText::new(trf("Beber {ml} ml", &[("ml", &glass)])).color(on_accent))
+                            .fill(accent)
+                            .min_size(vec2(actions_w, ROW_H));
+                        if ui.add(drink).clicked() {
+                            self.drink(glass, t);
+                        }
+                        let half = vec2((actions_w - gap) / 2.0, ROW_H);
+                        ui.horizontal(|ui| self.undo_and_reset(ui, st, t, half));
+                    });
+                });
+            });
+        } else {
+            self.settings_summary(ui, st, pose, now, t, true);
+            ui.add_space(4.0);
+            let third = vec2((width - 2.0 * gap) / 3.0, ROW_H);
+            ui.horizontal(|ui| {
+                let drink = egui::Button::new(RichText::new(trf("Beber {ml} ml", &[("ml", &glass)])).color(on_accent)).fill(accent).min_size(third);
+                if ui.add(drink).clicked() {
+                    self.drink(glass, t);
+                }
+                self.undo_and_reset(ui, st, t, third);
+            });
+        }
+    }
+
+    fn settings_buddy(&mut self, ui: &mut egui::Ui, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64, divider: bool) {
+        let weak = ui.visuals().weak_text_color();
+        let width = ui.available_width();
+        let gap = ui.spacing().item_spacing.x;
         let hint = if self.saved.stay {
             tr("Se queda siempre a la vista y te avisa cuando toca beber.")
         } else {
             tr("Después de beber se esconde y vuelve cuando toca el siguiente vaso.")
         };
-        section(ui, tr("Tu compañero"), Some(hint));
+        section(ui, tr("Tu compañero"), Some(hint), divider);
         // the built-in buddies first, then the ones from packs: six to a row, five in a narrow window
         let per_row = ((width + gap) / (64.0 + gap)).floor().clamp(3.0, 6.0) as usize;
         let tile = (width - (per_row - 1) as f32 * gap) / per_row as f32;
@@ -904,8 +1019,10 @@ impl App {
         }
         let size = &mut self.saved.size;
         row(ui, tr("Tamaño"), |ui, w, label| slider(ui, w, label, size, 0.5..=2.0, 0.05, |v| format!("{:.0} %", v * 100.0)));
+    }
 
-        section(ui, tr("Sobre ti"), Some(tr("Opcional. Con tu sexo, edad y peso calculo mejor cuánta agua necesitas.")));
+    fn settings_profile(&mut self, ui: &mut egui::Ui, divider: bool) {
+        section(ui, tr("Sobre ti"), Some(tr("Opcional. Con tu sexo, edad y peso calculo mejor cuánta agua necesitas.")), divider);
         let profile = &mut self.saved.profile;
         row(ui, tr("Sexo"), |ui, w, _| {
             segmented(ui, w, &mut profile.sex, &[(None, tr("Sin indicar")), (Some(Sex::Female), tr("Mujer")), (Some(Sex::Male), tr("Hombre"))])
@@ -915,8 +1032,13 @@ impl App {
         let daily = hydration::daily_goal_ml(profile);
         callout(ui, &trf("Necesitas unos {amount} al día", &[("amount", &liters(daily))]), &hydration::explain(profile));
         sources(ui, profile);
+    }
 
-        section(ui, tr("Tu horario"), Some(tr("Solo te acompaño y te aviso durante estas horas.")));
+    fn settings_schedule(&mut self, ui: &mut egui::Ui, divider: bool) {
+        let gap = ui.spacing().item_spacing.x;
+        let glass = self.saved.glass_ml;
+        let daily = hydration::daily_goal_ml(&self.saved.profile);
+        section(ui, tr("Tu horario"), Some(tr("Solo te acompaño y te aviso durante estas horas.")), divider);
         let schedule = &mut self.saved.schedule;
         row(ui, tr("Horario"), |ui, w, _| {
             let word = ui.painter().layout_no_wrap(tr("a").to_owned(), egui::TextStyle::Body.resolve(ui.style()), Color32::WHITE);
@@ -950,12 +1072,18 @@ impl App {
         };
         let rhythm = trf("Toca un vaso de {ml} ml cada {every}, más o menos.", &[("ml", &glass), ("every", &hours(every.round() as u32))]);
         callout(ui, &title, format!("{detail} {rhythm}").trim());
+    }
 
-        section(ui, tr("Avisos"), None);
+    fn settings_reminders(&mut self, ui: &mut egui::Ui, divider: bool) {
+        section(ui, tr("Avisos"), None, divider);
         let glass_ml = &mut self.saved.glass_ml;
         row(ui, tr("Tu vaso"), |ui, w, _| segmented(ui, w, glass_ml, &[(150, "150 ml"), (200, "200 ml"), (250, "250 ml"), (330, "330 ml"), (500, "500 ml")]));
         ui.checkbox(&mut self.saved.notify, tr("Avisarme también con notificaciones del sistema"));
-        section(ui, tr("Idioma"), None);
+    }
+
+    fn settings_language(&mut self, ui: &mut egui::Ui, divider: bool) {
+        let width = ui.available_width();
+        section(ui, tr("Idioma"), None, divider);
         let auto = trf("Automático ({lang})", &[("lang", &Lang::system().name())]);
         let mut choice = self.saved.language;
         egui::ComboBox::from_id_salt("language")
@@ -973,11 +1101,30 @@ impl App {
             self.saved.language = choice;
             self.apply_language(ui.ctx());
         }
-        ui.add_space(18.0);
-        if ui.add_sized([width, ROW_H], egui::Button::new(tr("Salir de Sorbi"))).clicked() {
-            ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+    }
+
+    fn settings_footer(&self, ui: &mut egui::Ui, wide: bool) {
+        let weak = ui.visuals().weak_text_color();
+        let width = ui.available_width();
+        if wide {
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Tus datos se guardan solo en este equipo.")).small().color(weak));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(tr("Salir de Sorbi")).min_size(vec2(180.0, ROW_H))).clicked() {
+                        ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                    }
+                });
+            });
+        } else {
+            ui.add_space(18.0);
+            if ui.add_sized([width, ROW_H], egui::Button::new(tr("Salir de Sorbi"))).clicked() {
+                ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            }
+            ui.vertical_centered(|ui| ui.label(RichText::new(tr("Tus datos se guardan solo en este equipo.")).small().color(weak)));
         }
-        ui.vertical_centered(|ui| ui.label(RichText::new(tr("Tus datos se guardan solo en este equipo.")).small().color(weak)));
     }
 }
 
@@ -1512,6 +1659,15 @@ fn day_names() -> [(&'static str, &'static str); 7] {
 /// Height of every control in the settings, and the width of their labels.
 const ROW_H: f32 = 30.0;
 const LABEL_W: f32 = 96.0;
+/// Responsive columns in the settings window: gap between columns, narrowest column and max content width.
+const COL_GAP: f32 = 28.0;
+const MIN_COL: f32 = 400.0;
+const MAX_SETTINGS_W: f32 = 1520.0;
+
+/// How many columns fit in `width` (1, 2 or 3).
+fn settings_columns(width: f32) -> usize {
+    (((width + COL_GAP).max(0.0) / (MIN_COL + COL_GAP)).floor() as usize).clamp(1, 3)
+}
 
 /// A settings row: the label in a fixed column, then `add` fills the rest of the width.
 fn row<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32, Id) -> R) -> R {
@@ -1579,10 +1735,12 @@ fn sources(ui: &mut egui::Ui, profile: &Profile) {
     });
 }
 
-fn section(ui: &mut egui::Ui, title: &str, hint: Option<&str>) {
-    ui.add_space(14.0);
-    ui.separator();
-    ui.add_space(4.0);
+fn section(ui: &mut egui::Ui, title: &str, hint: Option<&str>, divider: bool) {
+    if divider {
+        ui.add_space(14.0);
+        ui.separator();
+        ui.add_space(4.0);
+    }
     ui.heading(title);
     if let Some(hint) = hint {
         ui.label(RichText::new(hint).color(ui.visuals().weak_text_color()));
@@ -1749,6 +1907,17 @@ mod tests {
         assert_eq!(switched_look(Light, Dark), None, "back to the system's dark");
         assert_eq!(switched_look(Light, Light), Some(true));
         assert_eq!(switched_look(Dark, Light), None);
+    }
+
+    #[test]
+    fn settings_adapt_columns_to_width() {
+        assert_eq!(settings_columns(0.0), 1);
+        assert_eq!(settings_columns(456.0), 1);
+        assert_eq!(settings_columns(827.0), 1);
+        assert_eq!(settings_columns(828.0), 2);
+        assert_eq!(settings_columns(1255.0), 2);
+        assert_eq!(settings_columns(1256.0), 3);
+        assert_eq!(settings_columns(2400.0), 3);
     }
 
     #[test]
