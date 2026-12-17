@@ -157,7 +157,13 @@ impl Fish {
         let t = self.now;
         let rising = self.bubbles.iter().any(|&(at, p)| t >= at - 0.5 && p.y - BUBBLE_SPEED * (t - at) as f32 > self.surface);
         let far = (self.target - self.pos).length() >= 2.0;
-        matches!(self.mode, Mode::Cruise | Mode::Feed) || far || self.vel.length() > 1.0 || self.beat > 0.1 || t < self.turn_end || t < self.gulp + GULP || rising
+        matches!(self.mode, Mode::Cruise | Mode::Feed)
+            || far
+            || self.vel.length() > 1.0
+            || self.beat > 0.1
+            || t < self.turn_end
+            || t < self.gulp + GULP
+            || rising
     }
 
     /// When a still fish will move again (it may rest for good: then far away).
