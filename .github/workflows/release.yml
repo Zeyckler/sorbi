@@ -86,6 +86,7 @@ jobs:
   snap:
     name: Linux (Snap, ${{ matrix.arch }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64

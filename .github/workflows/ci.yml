@@ -68,7 +68,8 @@ jobs:
           Start-Sleep 30
           $c2 = (Get-Process -Id $p.Id).TotalProcessorTime.TotalSeconds
           "CPU seconds in 30 s: $($c2 - $c1)"
-          if ($c2 - $c1 -gt 3) { throw "too much CPU while idle" }
+          # Software Mesa on a 2-vCPU runner uses ~2.5-3.8 s across idle breath cycles; a spin loop uses >20 s.
+          if ($c2 - $c1 -gt 5) { throw "too much CPU while idle" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
