@@ -85,11 +85,12 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
 }
 
-const INK: Color32 = rgb(0x1B2F45);
-const MOUTH: Color32 = rgb(0x6A2438);
-const TONGUE: Color32 = rgb(0xFF8FA3);
-const BLUSH: u32 = 0xFF7F9E;
-const SPARK: Color32 = rgb(0xFFD45C);
+const INK: Color32 = rgb(0x2B273C);
+const IRIS_GLOW: u32 = 0x79C8FF;
+const MOUTH: Color32 = rgb(0x742840);
+const TONGUE: Color32 = rgb(0xFF93AC);
+const BLUSH: u32 = 0xFF86A6;
+const SPARK: Color32 = rgb(0xFFD65C);
 const SHINE: u32 = 0xFFFFFF;
 
 /// Maps art coordinates to the screen, with squash, stretch and shear for the animations.
@@ -224,12 +225,20 @@ fn rounded_rect(min: Vec2, max: Vec2, r: f32) -> Vec<Vec2> {
     v
 }
 
-/// Convex hull of a small circle on top of a bigger one: a drop.
-fn drop_shape(top: Vec2, rt: f32, bottom: Vec2, rb: f32) -> Vec<Vec2> {
-    let phi = ((rb - rt) / (bottom.y - top.y)).asin();
-    let mut v = arc(top, vec2(rt, rt), phi - PI, -phi);
-    v.extend(arc(bottom, vec2(rb, rb), -phi, PI + phi));
+/// Convex hull of two circles at any angle: smooth drops, plush ears, flippers and flukes.
+fn capsule_drop(a: Vec2, ra: f32, b: Vec2, rb: f32) -> Vec<Vec2> {
+    let d = b - a;
+    let dist = d.length().max((rb - ra).abs() + 0.01);
+    let dir = d.y.atan2(d.x);
+    let phi = ((rb - ra) / dist).clamp(-0.99, 0.99).asin();
+    let mut v = arc(a, vec2(ra, ra), dir + PI * 0.5 + phi, dir + PI * 1.5 - phi);
+    v.extend(arc(b, vec2(rb, rb), dir - PI * 0.5 - phi, dir + PI * 0.5 + phi));
     v
+}
+
+/// Convex hull of a small circle on top of a bigger one: a vertical drop.
+fn drop_shape(top: Vec2, rt: f32, bottom: Vec2, rb: f32) -> Vec<Vec2> {
+    capsule_drop(top, rt, bottom, rb)
 }
 
 fn scale_about(poly: &[Vec2], c: Vec2, k: f32) -> Vec<Vec2> {
@@ -277,7 +286,8 @@ fn water_level(empty: f32, full: f32, p: &Pose) -> f32 {
 /// against the glass, glints where the waves face the light, and the droplets in flight. Built
 /// as vertical strips; the container outline drawn afterwards hides the strip edges.
 /// `swell`: `Some(time)` adds the slow roll of the sea.
-fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Color32, bottom: Color32, swell: Option<f32>) {
+#[allow(clippy::too_many_arguments)]
+fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Color32, bottom: Color32, swell: Option<f32>, droplets: bool) {
     let (x0, x1) = container.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.x), b.max(v.x)));
     let floor = container.iter().fold(f32::MIN, |a, v| a.max(v.y));
     let colour = |y: f32| mix(top, bottom, (y - level) / (floor - level).max(1.0));
@@ -344,11 +354,13 @@ fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Col
             pen.line(&[vec2(a.0, a.1), vec2(c.0, c.1)], 1.7, rgba(SHINE, (shine * 230.0) as u8));
         }
     }
-    for d in water.droplets() {
-        let c = vec2(x0 + (x1 - x0) * d.u, level + d.y);
-        if vertical_span(container, c.x).is_some_and(|(y_top, _)| c.y > y_top + d.r) {
-            pen.fill(&ellipse(c, vec2(d.r, d.r * 1.15), 0.0), top);
-            pen.dot(c + vec2(-0.35, -0.4) * d.r, d.r * 0.38, rgba(SHINE, 210));
+    if droplets {
+        for d in water.droplets() {
+            let c = vec2(x0 + (x1 - x0) * d.u, level + d.y);
+            if vertical_span(container, c.x).is_some_and(|(y_top, _)| c.y > y_top + d.r) {
+                pen.fill(&ellipse(c, vec2(d.r, d.r * 1.15), 0.0), top);
+                pen.dot(c + vec2(-0.35, -0.4) * d.r, d.r * 0.38, rgba(SHINE, 210));
+            }
         }
     }
 }
@@ -544,7 +556,7 @@ fn pack_art(pen: &Pen, p: &Pose, water: &Water, pack: &Pack) -> Anchors {
             && w.over == over
             && p.fill > 0.0
         {
-            wavy_water(pen, &w.container, level, water, w.top, w.bottom, None);
+            wavy_water(pen, &w.container, level, water, w.top, w.bottom, None, true);
         }
     };
     for layer in [layers.back, layers.stage].into_iter().flatten() {
@@ -593,6 +605,7 @@ enum Eyes {
 #[derive(Clone, Copy, PartialEq)]
 enum Mouth {
     Smile,
+    Cat,
     Grin,
     Wavy,
     Pant,
@@ -613,37 +626,41 @@ fn expression(p: &Pose) -> (Eyes, Mouth) {
     }
 }
 
-/// `c`: point between the eyes; `gap`: half the distance between them; `k`: size.
+/// `c`: point between the eyes; `gap`: half the distance between them; `k`: size;
+/// `cat_mouth`: draws a `:3` smile when calm (`Mood::Fine`).
 struct Face {
     c: Vec2,
     gap: f32,
     k: f32,
+    cat_mouth: bool,
 }
 
 fn eye(pen: &Pen, c: Vec2, k: f32, eyes: Eyes, p: &Pose, side: f32) {
     match eyes {
-        Eyes::Happy => pen.line(&arc(c + vec2(0.0, 2.2 * k), vec2(4.0 * k, 3.8 * k), PI * 1.12, PI * 1.88), 2.1 * k, INK),
-        Eyes::Shut => pen.line(&arc(c + vec2(0.0, -1.2 * k), vec2(4.0 * k, 3.0 * k), PI * 0.12, PI * 0.88), 2.1 * k, INK),
+        Eyes::Happy => pen.line(&arc(c + vec2(0.0, 2.2 * k), vec2(4.2 * k, 4.0 * k), PI * 1.1, PI * 1.9), 2.2 * k, INK),
+        Eyes::Shut => pen.line(&arc(c + vec2(0.0, -1.0 * k), vec2(4.1 * k, 3.0 * k), PI * 0.12, PI * 0.88), 2.1 * k, INK),
         Eyes::Open(lid) => {
-            let c = c + p.look * 1.5 * k;
-            let h = 5.8 * k * (1.0 - p.blink).max(0.1);
-            let mut shape = ellipse(c, vec2(4.4 * k, h), 0.0);
+            let c = c + p.look * 1.4 * k;
+            let h = 5.9 * k * (1.0 - p.blink).max(0.1);
+            let mut shape = ellipse(c, vec2(4.6 * k, h), 0.0);
             if lid > 0.0 {
                 // sad lids: lower towards the outer corner
                 let m = side * 0.3;
                 shape = clip(&shape, c.y - h + 2.0 * h * lid - m * c.x, m, true);
             }
             pen.fill(&shape, INK);
-            if h > 2.5 * k {
+            if h > 2.4 * k {
+                // soft lower-iris glow for lively kawaii eyes
+                pen.fill(&ellipse(c + vec2(0.0, 2.6 * k * h / (5.9 * k)), vec2(2.6 * k, 1.5 * k * h / (5.9 * k)), 0.0), rgba(IRIS_GLOW, 95));
                 if lid == 0.0 {
-                    pen.dot(c + vec2(-1.5 * k, -2.0 * k * h / (5.8 * k)), 1.8 * k, Color32::WHITE);
+                    pen.dot(c + vec2(-1.6 * k, -2.0 * k * h / (5.9 * k)), 1.95 * k, Color32::WHITE);
                 }
-                pen.dot(c + vec2(1.5 * k, 1.8 * k), 0.9 * k, rgba(SHINE, 210));
+                pen.dot(c + vec2(1.6 * k, 1.7 * k), 0.9 * k, rgba(SHINE, 225));
             }
             if lid > 0.0 {
-                let inner = c + vec2(-side * 2.6 * k, -9.0 * k);
-                let outer = c + vec2(side * 3.6 * k, -7.0 * k + lid * 1.5 * k);
-                pen.line(&[inner, outer], 1.6 * k, INK);
+                let inner = c + vec2(-side * 2.5 * k, -8.8 * k);
+                let outer = c + vec2(side * 3.6 * k, -6.8 * k + lid * 1.5 * k);
+                pen.line(&[inner, outer], 1.7 * k, INK);
             }
         }
     }
@@ -651,10 +668,15 @@ fn eye(pen: &Pen, c: Vec2, k: f32, eyes: Eyes, p: &Pose, side: f32) {
 
 fn mouth(pen: &Pen, c: Vec2, k: f32, m: Mouth) {
     match m {
-        Mouth::Smile => pen.line(&arc(c + vec2(0.0, -2.4 * k), vec2(3.4 * k, 3.2 * k), 0.2 * PI, 0.8 * PI), 1.8 * k, INK),
+        Mouth::Smile => pen.line(&arc(c + vec2(0.0, -2.4 * k), vec2(3.5 * k, 3.2 * k), 0.18 * PI, 0.82 * PI), 1.8 * k, INK),
+        Mouth::Cat => {
+            for side in [-1.0f32, 1.0] {
+                pen.line(&arc(c + vec2(side * 2.4 * k, -1.6 * k), vec2(2.4 * k, 2.3 * k), 0.12 * PI, 0.88 * PI), 1.7 * k, INK);
+            }
+        }
         Mouth::Grin => {
-            pen.fill(&arc(c + vec2(0.0, -1.2 * k), vec2(4.6 * k, 4.4 * k), 0.0, PI), MOUTH);
-            pen.fill(&ellipse(c + vec2(0.0, 1.7 * k), vec2(2.5 * k, 1.4 * k), 0.0), TONGUE);
+            pen.fill(&arc(c + vec2(0.0, -1.2 * k), vec2(4.8 * k, 4.5 * k), 0.0, PI), MOUTH);
+            pen.fill(&ellipse(c + vec2(0.0, 1.8 * k), vec2(2.7 * k, 1.5 * k), 0.0), TONGUE);
         }
         Mouth::Wavy => {
             let pts: Vec<Vec2> = (0..=16)
@@ -666,23 +688,27 @@ fn mouth(pen: &Pen, c: Vec2, k: f32, m: Mouth) {
             pen.line(&pts, 1.7 * k, INK);
         }
         Mouth::Pant => {
-            pen.fill(&ellipse(c + vec2(0.0, 0.4 * k), vec2(3.0 * k, 3.3 * k), 0.0), MOUTH);
-            pen.fill(&ellipse(c + vec2(0.0, 3.3 * k), vec2(2.2 * k, 2.6 * k), 0.0), TONGUE);
+            pen.fill(&ellipse(c + vec2(0.0, 0.4 * k), vec2(3.1 * k, 3.4 * k), 0.0), MOUTH);
+            pen.fill(&ellipse(c + vec2(0.0, 3.3 * k), vec2(2.3 * k, 2.6 * k), 0.0), TONGUE);
+            pen.line(&[c + vec2(0.0, 1.8 * k), c + vec2(0.0, 4.3 * k)], 0.6 * k, rgba(0xD9607C, 150));
         }
-        Mouth::O => pen.fill(&ellipse(c + vec2(0.0, 0.4 * k), vec2(2.0 * k, 2.4 * k), 0.0), MOUTH),
+        Mouth::O => pen.fill(&ellipse(c + vec2(0.0, 0.4 * k), vec2(2.1 * k, 2.5 * k), 0.0), MOUTH),
     }
 }
 
 fn face(pen: &Pen, f: Face, p: &Pose) {
-    let (eyes, m) = expression(p);
+    let (eyes, mut m) = expression(p);
+    if f.cat_mouth && m == Mouth::Smile {
+        m = Mouth::Cat;
+    }
     let blush = match p.mood {
-        Mood::Happy | Mood::Done => 120,
-        Mood::Thirsty | Mood::Parched => 45,
-        _ => 85,
-    } + if p.sip > 0.0 { 70 } else { 0 };
+        Mood::Happy | Mood::Done => 135,
+        Mood::Thirsty | Mood::Parched => 55,
+        _ => 95,
+    } + if p.sip > 0.0 { 65 } else { 0 };
     for side in [-1.0, 1.0] {
         let c = f.c + vec2(side * f.gap, 0.0);
-        pen.fill(&ellipse(c + vec2(side * 2.6 * f.k, 6.8 * f.k), vec2(3.8 * f.k, 2.3 * f.k), 0.0), rgba(BLUSH, blush));
+        pen.fill(&ellipse(c + vec2(side * 2.8 * f.k, 6.8 * f.k), vec2(4.2 * f.k, 2.5 * f.k), 0.0), rgba(BLUSH, blush));
         eye(pen, c, f.k, eyes, p, side);
     }
     mouth(pen, f.c + vec2(0.0, 7.6 * f.k), f.k, m);
@@ -760,140 +786,164 @@ fn extras(pen: &Pen, p: &Pose, a: &Anchors) {
 // ---------------------------------------------------------------- styles
 
 fn drop(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
-    let body = drop_shape(vec2(0.0, -95.0), 5.5, vec2(0.0, -39.0), 36.0);
-    pen.gradient(&body, rgb(0xF4FCFF), rgb(0xCFEFFC));
-    let level = water_level(-5.0, -98.5, p);
+    let body = drop_shape(vec2(0.0, -89.5), 7.5, vec2(0.0, -38.5), 37.5);
+    pen.gradient(&body, rgb(0xF2FBFF), rgb(0xCDEEFF));
+    let level = water_level(-4.0, -94.0, p);
     if p.fill > 0.0 {
-        wavy_water(pen, &body, level, water, rgb(0x80D8FA), rgb(0x1B8BE0), None);
-        bubbles(pen, &[(-14.0, -14.0, 2.0), (10.0, -22.0, 1.5), (16.0, -9.0, 2.4), (-4.0, -30.0, 1.3)], level, -4.0, p, water);
+        wavy_water(pen, &body, level, water, rgb(0x7CE4FF), rgb(0x1D8FE5), None, true);
+        bubbles(pen, &[(-15.0, -14.0, 2.2), (11.0, -22.0, 1.6), (17.0, -9.0, 2.5), (-4.0, -30.0, 1.4)], level, -3.5, p, water);
     }
-    // glass: a soft inner rim and a crisp edge
-    pen.outline(&scale_about(&body, vec2(0.0, -42.0), 0.93), 1.5, rgba(SHINE, 120));
-    pen.outline(&body, 2.4, rgb(0x2A84CB));
-    // shine along the upper left, and a glint
-    pen.line(&arc(vec2(0.0, -39.0), vec2(28.5, 28.5), PI * 1.1, PI * 1.38), 3.8, rgba(SHINE, 205));
-    pen.dot(vec2(-24.5, -33.0), 1.9, rgba(SHINE, 205));
-    pen.line(&[vec2(-5.2, -80.0), vec2(-7.6, -76.0)], 2.4, rgba(SHINE, 170));
-    face(pen, Face { c: vec2(0.0, -40.0), gap: 12.5, k: 1.0 }, p);
-    Anchors { sweat: vec2(27.0, -68.0), zzz: vec2(24.0, -74.0), top: -100.0, pour: vec2(0.0, level), dry: false }
+    // glass: a soft inner rim, subtle bottom sheen and crisp harmonious outline
+    pen.outline(&scale_about(&body, vec2(0.0, -42.0), 0.92), 1.8, rgba(SHINE, 130));
+    pen.outline(&body, 2.6, rgb(0x287FC2));
+    // glossy kawaii specular arc on the upper left
+    pen.line(&arc(vec2(0.0, -38.5), vec2(29.0, 29.0), PI * 1.1, PI * 1.38), 4.2, rgba(SHINE, 215));
+    pen.dot(vec2(-24.8, -32.0), 2.1, rgba(SHINE, 215));
+    pen.line(&[vec2(-6.0, -76.0), vec2(-9.5, -70.5)], 2.8, rgba(SHINE, 185));
+    face(pen, Face { c: vec2(0.0, -37.0), gap: 13.0, k: 1.05, cat_mouth: false }, p);
+    Anchors { sweat: vec2(28.0, -67.0), zzz: vec2(25.0, -74.0), top: -98.0, pour: vec2(0.0, level), dry: false }
 }
 
 fn cat(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
-    let (fur, fur_low, line, cream) = (rgb(0xFFD7A3), rgb(0xF5AC62), rgb(0xC77933), rgb(0xFFF4E4));
+    let cx = -10.0;
+    let (fur, fur_low, line, cream) = (rgb(0xFFE2B5), rgb(0xF4AB60), rgb(0xA65E2E), rgb(0xFFF7EA));
     let level = glass_of_water(pen, p, water);
+    // soft rounded plush ears behind the head
     for side in [-1.0f32, 1.0] {
-        let cx = -8.0 + side * 17.0;
-        let ear = if side < 0.0 {
-            [vec2(cx - 12.0, -47.0), vec2(cx - 6.0, -77.0), vec2(cx + 10.0, -59.0)]
-        } else {
-            [vec2(cx - 10.0, -59.0), vec2(cx + 6.0, -77.0), vec2(cx + 12.0, -47.0)]
-        };
-        pen.fill(&ear, fur);
-        pen.outline(&ear, 2.2, line);
-        let mid = (ear[0] + ear[1] + ear[2]) / 3.0;
-        let inner: Vec<Vec2> = ear.iter().map(|&v| mid + (v - mid) * 0.5 + vec2(0.0, 2.0)).collect();
-        pen.fill(&inner, rgb(0xFFB0B8));
+        let tip = vec2(cx + side * 16.5, -77.5);
+        let base = vec2(cx + side * 9.5, -55.5);
+        let ear = capsule_drop(tip, 4.2, base, 10.0);
+        pen.gradient(&ear, fur, fur_low);
+        pen.outline(&ear, 2.5, line);
+        let inner = capsule_drop(vec2(cx + side * 15.5, -74.0), 2.1, vec2(cx + side * 10.0, -57.5), 5.6);
+        pen.fill(&inner, rgb(0xFFB0C0));
     }
-    let body = ellipse(vec2(-8.0, -31.0), vec2(33.0, 29.0), 0.0);
+    // plump mochi sitting body
+    let body = drop_shape(vec2(cx, -41.5), 24.0, vec2(cx, -27.5), 26.5);
     pen.gradient(&body, fur, fur_low);
-    pen.outline(&body, 2.2, line);
-    for dx in [-6.0, 0.0, 6.0] {
-        pen.line(&[vec2(-8.0 + dx, -59.0), vec2(-8.0 + dx * 0.8, -53.5)], 2.2, rgb(0xE59346));
+    // soft top-left gloss on the head
+    pen.line(&arc(vec2(cx, -41.5), vec2(18.5, 18.5), PI * 1.18, PI * 1.42), 2.8, rgba(SHINE, 95));
+    // tabby forehead stripes and cheek ticks
+    for (dx, len) in [(-5.5f32, 4.5f32), (0.0, 5.8), (5.5, 4.5)] {
+        pen.line(&[vec2(cx + dx, -64.5), vec2(cx + dx * 0.85, -64.5 + len)], 2.4, rgb(0xDC873E));
     }
-    pen.fill(&ellipse(vec2(-8.0, -22.0), vec2(19.0, 13.0), 0.0), cream);
-    // tail curled around the front
-    let wag = (p.time * 10.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 2.0;
-    let tail = [vec2(18.0, -19.0), vec2(25.5 + wag, -12.0), vec2(23.0, -5.0), vec2(12.0, -3.0)];
-    pen.line(&tail, 8.6, line);
-    pen.line(&tail, 5.2, fur_low);
-    for x in [-20.0, 4.0] {
-        let paw = ellipse(vec2(x, -4.5), vec2(7.5, 4.5), 0.0);
-        pen.fill(&paw, cream);
-        pen.outline(&paw, 1.8, line);
-    }
-    for side in [-1.0, 1.0] {
-        for dy in [-2.0, 2.0] {
-            pen.line(&[vec2(-8.0 + side * 13.0, -28.0 + dy * 0.5), vec2(-8.0 + side * 27.0, -29.0 + dy * 1.6)], 1.1, rgba(0x1B2F45, 150));
+    for side in [-1.0f32, 1.0] {
+        for dy in [-2.5f32, 2.2] {
+            pen.line(&[vec2(cx + side * 23.5, -40.5 + dy), vec2(cx + side * 18.5, -39.8 + dy)], 2.0, rgba(0xDC873E, 190));
         }
     }
-    face(pen, Face { c: vec2(-8.0, -37.0), gap: 11.5, k: 0.95 }, p);
-    pen.fill(&[vec2(-10.0, -32.6), vec2(-6.0, -32.6), vec2(-8.0, -30.4)], rgb(0xF07C93));
-    Anchors { sweat: vec2(16.0, -62.0), zzz: vec2(26.0, -62.0), top: -76.0, pour: vec2(38.0, level), dry: false }
+    pen.outline(&body, 2.5, line);
+    // cozy cream belly & muzzle oval
+    pen.fill(&ellipse(vec2(cx, -20.0), vec2(17.5, 13.5), 0.0), cream);
+    // fluffy curled tail on the right
+    let wag = (p.time * 10.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 2.2;
+    let tail = [vec2(14.5, -20.0), vec2(22.5 + wag, -13.0), vec2(21.0 + wag * 0.5, -5.5), vec2(10.0, -3.5)];
+    pen.line(&tail, 9.2, line);
+    pen.line(&tail, 5.2, fur_low);
+    pen.dot(tail[0], 2.7, cream);
+    // plump little paws tucked in front
+    for x in [cx - 10.0, cx + 10.0] {
+        let paw = ellipse(vec2(x, -4.6), vec2(7.0, 4.4), 0.0);
+        pen.fill(&paw, cream);
+        pen.outline(&paw, 2.1, line);
+        pen.line(&[vec2(x - 1.5, -2.0), vec2(x - 1.5, -4.2)], 1.0, rgba(0xA65E2E, 140));
+        pen.line(&[vec2(x + 1.5, -2.0), vec2(x + 1.5, -4.2)], 1.0, rgba(0xA65E2E, 140));
+    }
+    // warm, soft whiskers
+    for side in [-1.0f32, 1.0] {
+        for dy in [-1.8f32, 2.0] {
+            pen.line(&[vec2(cx + side * 13.5, -33.0 + dy * 0.6), vec2(cx + side * 23.0, -34.0 + dy * 1.5)], 1.4, rgba(0x8F5127, 175));
+        }
+    }
+    face(pen, Face { c: vec2(cx, -40.5), gap: 10.8, k: 0.94, cat_mouth: true }, p);
+    // tiny rounded pink nose
+    pen.fill(&ellipse(vec2(cx, -35.8), vec2(2.4, 1.7), 0.0), rgb(0xF27D98));
+    pen.dot(vec2(cx - 0.7, -36.3), 0.55, rgba(SHINE, 200));
+    Anchors { sweat: vec2(15.0, -65.0), zzz: vec2(22.0, -68.0), top: -82.0, pour: vec2(37.5, level), dry: false }
 }
 
-/// The glass of water next to Michi and Guagua: the progress. Returns the water's level.
+/// The cozy rounded glass of water next to Michi and Guagua: the progress. Returns the water's level.
 fn glass_of_water(pen: &Pen, p: &Pose, water: &Water) -> f32 {
-    let glass = [vec2(28.0, -44.0), vec2(48.0, -44.0), vec2(46.0, -2.0), vec2(30.0, -2.0)];
-    pen.fill(&glass, rgba(0xEAF7FF, 80));
-    let level = water_level(-4.0, -40.0, p);
+    let mut glass = vec![vec2(27.5, -45.5), vec2(47.5, -45.5)];
+    glass.extend(arc(vec2(42.0, -5.5), vec2(3.5, 3.5), 0.0, PI * 0.5));
+    glass.extend(arc(vec2(33.0, -5.5), vec2(3.5, 3.5), PI * 0.5, PI));
+    pen.gradient(&glass, rgba(0xF2FBFF, 130), rgba(0xD4F0FF, 110));
+    let level = water_level(-4.5, -41.0, p);
     if p.fill > 0.0 {
-        wavy_water(pen, &glass, level, water, rgba(0x86D9F9, 215), rgba(0x2E97E4, 235), None);
+        wavy_water(pen, &glass, level, water, rgba(0x82E3FF, 225), rgba(0x2894E4, 240), None, true);
     }
-    pen.outline(&glass, 1.8, rgb(0x76B8D8));
-    pen.line(&[vec2(32.5, -38.0), vec2(33.5, -9.0)], 1.6, rgba(SHINE, 170));
+    pen.outline(&glass, 2.2, rgb(0x5FAAD4));
+    let rim = ellipse(vec2(37.5, -45.5), vec2(10.0, 2.1), 0.0);
+    pen.fill(&rim, rgba(0xEFFAFF, 160));
+    pen.outline(&rim, 1.8, rgb(0x5FAAD4));
+    pen.line(&[vec2(31.8, -39.0), vec2(32.8, -10.5)], 2.0, rgba(SHINE, 195));
+    pen.dot(vec2(31.5, -41.8), 1.0, rgba(SHINE, 200));
     level
 }
 
-/// Guagua, a puppy sitting by its glass: a round head on a slim body, floppy ears, a patch over
-/// one eye, a red collar with its tag, and a tail that wags when something happens and for as
-/// long as the goal is met.
+/// Guagua, a chubby chibi puppy sitting by its glass: big round head, plush floppy ears, an eye
+/// patch, a red collar with a golden bell, and a wagging tail.
 fn dog(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
-    let (fur, fur_low, line, cream) = (rgb(0xF3C995), rgb(0xDB9D5F), rgb(0x9A6233), rgb(0xFFF6E8));
-    let (ear, ear_low) = (rgb(0xB0713F), rgb(0x83502A));
+    let cx = -10.0;
+    let (fur, fur_low, line, cream) = (rgb(0xF8D7A8), rgb(0xDF9E5E), rgb(0x8E552B), rgb(0xFFF8EC));
+    let (ear, ear_low) = (rgb(0xB47442), rgb(0x834D27));
     let level = glass_of_water(pen, p, water);
-    // the tail, behind the body: the stars of a goal met set it going too (they keep frames coming)
+    // fluffy wagging tail behind the body
     let done = p.mood == Mood::Done;
     let joy = if done { 1.0 } else { (p.hop + p.wiggle + p.sip).min(1.0) };
     let wag = ((if done { p.drift } else { p.time }) * 13.0).sin() * joy;
-    let (root, bend, tip) = (vec2(-20.0, -10.0), vec2(-38.0, -12.0), vec2(-35.0 + wag * 4.5, -34.0 + wag.abs()));
+    let (root, bend, tip) = (vec2(-21.0, -11.0), vec2(-37.0, -14.0), vec2(-35.5 + wag * 4.5, -33.0 + wag.abs()));
     let tail: Vec<Vec2> = (0..=12)
         .map(|i| {
             let t = i as f32 / 12.0;
             root * (1.0 - t) * (1.0 - t) + bend * 2.0 * t * (1.0 - t) + tip * t * t
         })
         .collect();
-    pen.line(&tail, 7.0, line);
-    pen.line(&tail, 4.4, fur_low);
-    pen.line(&tail[9..], 4.4, cream);
-    // a slim body, narrow at the neck, with a pale chest and two front legs
-    let body = drop_shape(vec2(-8.0, -36.0), 11.0, vec2(-8.0, -17.0), 16.0);
+    pen.line(&tail, 8.6, line);
+    pen.line(&tail, 4.8, fur_low);
+    pen.line(&tail[9..], 4.8, cream);
+    // cozy compact sitting body with fluffy cream chest
+    let body = drop_shape(vec2(cx, -33.5), 12.5, vec2(cx, -17.5), 16.5);
     pen.gradient(&body, fur, fur_low);
-    pen.outline(&body, 2.2, line);
-    pen.fill(&ellipse(vec2(-8.0, -24.0), vec2(8.5, 12.0), 0.0), cream);
-    for x in [-13.0f32, -3.0] {
-        let leg = rounded_rect(vec2(x - 3.6, -26.0), vec2(x + 3.6, -4.0), 3.6);
+    pen.outline(&body, 2.5, line);
+    pen.fill(&ellipse(vec2(cx, -22.0), vec2(9.5, 11.5), 0.0), cream);
+    for x in [cx - 6.5, cx + 6.5] {
+        let leg = rounded_rect(vec2(x - 4.0, -24.0), vec2(x + 4.0, -4.0), 4.0);
         pen.gradient(&leg, fur, fur_low);
-        pen.outline(&leg, 1.8, line);
-        let paw = ellipse(vec2(x, -4.2), vec2(5.6, 3.6), 0.0);
+        pen.outline(&leg, 2.0, line);
+        let paw = ellipse(vec2(x, -4.4), vec2(6.0, 3.8), 0.0);
         pen.fill(&paw, cream);
-        pen.outline(&paw, 1.8, line);
+        pen.outline(&paw, 2.0, line);
     }
-    // the collar round the neck, half under the chin, and its tag
-    let collar = arc(vec2(-8.0, -37.0), vec2(11.5, 6.5), PI * 0.1, PI * 0.9);
-    pen.line(&collar, 4.0, rgb(0xB8322B));
-    pen.line(&collar.iter().map(|&v| v - vec2(0.0, 0.5)).collect::<Vec<_>>(), 2.8, rgb(0xE04B3F));
-    let tag = vec2(-8.0, -27.6);
-    pen.fill(&ellipse(tag, vec2(2.4, 2.4), 0.0), rgb(0xFFC94A));
-    pen.outline(&ellipse(tag, vec2(2.4, 2.4), 0.0), 0.6, rgb(0xB8851C));
-    pen.dot(tag + vec2(-0.7, -0.7), 0.6, rgba(SHINE, 200));
-    // the head: a patch over one eye and a pale muzzle
-    let head = ellipse(vec2(-8.0, -50.0), vec2(20.0, 17.0), 0.0);
+    // red collar with shiny golden bell
+    let collar = arc(vec2(cx, -37.5), vec2(13.0, 6.8), PI * 0.12, PI * 0.88);
+    pen.line(&collar, 4.8, rgb(0xB8322B));
+    pen.line(&collar.iter().map(|&v| v - vec2(0.0, 0.5)).collect::<Vec<_>>(), 3.2, rgb(0xEA5346));
+    let bell = vec2(cx, -29.0);
+    pen.fill(&ellipse(bell, vec2(3.0, 3.0), 0.0), rgb(0xFFD34E));
+    pen.outline(&ellipse(bell, vec2(3.0, 3.0), 0.0), 1.1, rgb(0xB57E1A));
+    pen.dot(bell + vec2(-0.9, -0.9), 0.8, rgba(SHINE, 215));
+    // plush floppy ears hanging from the big chibi head (drawn beside/over the head contour)
+    let flap = (p.hop * PI).sin() * 0.32;
+    let head = ellipse(vec2(cx, -53.5), vec2(23.5, 19.5), 0.0);
     pen.gradient(&head, fur, fur_low);
-    pen.outline(&head, 2.2, line);
-    pen.fill(&ellipse(vec2(3.0, -53.5), vec2(7.0, 6.2), -0.3), rgba(0xB0703E, 190));
-    pen.fill(&ellipse(vec2(-8.0, -44.5), vec2(9.5, 6.5), 0.0), cream);
-    // floppy ears: they fly up a little on a hop
-    let flap = (p.hop * PI).sin() * 0.35;
+    pen.line(&arc(vec2(cx, -53.5), vec2(17.5, 14.5), PI * 1.15, PI * 1.42), 2.6, rgba(SHINE, 95));
+    pen.outline(&head, 2.5, line);
     for side in [-1.0f32, 1.0] {
-        let shape = ellipse(vec2(-8.0 + side * 20.5, -49.0), vec2(6.0, 12.0), -side * (0.45 + flap));
-        pen.gradient(&shape, ear, ear_low);
-        pen.outline(&shape, 2.0, line);
+        let top = vec2(cx + side * 19.5, -61.5);
+        let drop_v = rotate(vec2(side * 6.5, 16.5), -side * flap);
+        let ear_shape = capsule_drop(top, 5.0, top + drop_v, 7.2);
+        pen.gradient(&ear_shape, ear, ear_low);
+        pen.outline(&ear_shape, 2.4, line);
     }
-    face(pen, Face { c: vec2(-8.0, -52.0), gap: 10.0, k: 0.85 }, p);
-    // the nose, between the eyes and the mouth
-    pen.fill(&ellipse(vec2(-8.0, -48.6), vec2(3.3, 2.3), 0.0), rgb(0x3B2A24));
-    pen.dot(vec2(-9.0, -49.4), 0.8, rgba(SHINE, 200));
-    Anchors { sweat: vec2(14.0, -68.0), zzz: vec2(20.0, -70.0), top: -70.0, pour: vec2(38.0, level), dry: false }
+    // caramel eye patch and soft cream muzzle
+    pen.fill(&ellipse(vec2(cx + 10.2, -54.8), vec2(8.0, 7.2), -0.25), rgba(0xB4713E, 195));
+    pen.fill(&ellipse(vec2(cx, -46.5), vec2(11.5, 7.0), 0.0), cream);
+    face(pen, Face { c: vec2(cx, -54.8), gap: 10.5, k: 0.92, cat_mouth: true }, p);
+    // glossy chocolate button nose
+    pen.fill(&ellipse(vec2(cx, -50.2), vec2(3.6, 2.5), 0.0), rgb(0x422C24));
+    pen.dot(vec2(cx - 1.1, -51.1), 0.9, rgba(SHINE, 215));
+    Anchors { sweat: vec2(15.0, -70.0), zzz: vec2(21.0, -73.0), top: -74.0, pour: vec2(37.5, level), dry: false }
 }
 
 fn plant(pen: &Pen, p: &Pose) -> Anchors {
@@ -911,20 +961,21 @@ fn plant(pen: &Pen, p: &Pose) -> Anchors {
         _ => 0.0,
     };
     let sway = (p.time * 6.5).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 3.0;
-    let leaf = mix(rgb(0x79D466), rgb(0xD3BF62), dry);
-    let leaf_dark = mix(rgb(0x3E9C4E), rgb(0xA28C42), dry);
-    let vein = mix(rgb(0x2E7A3C), rgb(0x86733A), dry);
+    let leaf = mix(rgb(0x82DE6E), rgb(0xD8C367), dry);
+    let leaf_dark = mix(rgb(0x45A855), rgb(0xA68F44), dry);
+    let vein = mix(rgb(0x2B7340), rgb(0x826E38), dry);
 
-    // soil, darker as it gets watered
-    let soil = ellipse(vec2(0.0, -45.2), vec2(23.0, 4.2), 0.0);
-    pen.fill(&soil, mix(rgb(0xB08A68), rgb(0x553A2B), grow));
-    for (x, r) in [(-12.0, 1.1), (9.0, 0.9), (15.0, 0.7)] {
-        pen.dot(vec2(x, -46.0), r, rgba(0xD9C2A3, 160));
+    // rich soil, darker as it gets watered
+    let soil = ellipse(vec2(0.0, -46.2), vec2(23.5, 4.6), 0.0);
+    pen.fill(&soil, mix(rgb(0xB38B67), rgb(0x573A2B), grow));
+    pen.outline(&soil, 1.4, mix(rgb(0x8A6748), rgb(0x3D281D), grow));
+    for (x, r) in [(-12.0, 1.2), (9.0, 1.0), (15.0, 0.8)] {
+        pen.dot(vec2(x, -46.8), r, rgba(0xE2CCB0, 165));
     }
 
     // the stem grows with every glass, and bends over when thirsty
-    let base = vec2(0.0, -45.0);
-    let len = 5.0 + 47.0 * grow.powf(0.85);
+    let base = vec2(0.0, -45.5);
+    let len = 5.5 + 46.0 * grow.powf(0.85);
     let tip = base + vec2(sway * len / 50.0 + wilt * len * 0.42, -len * (1.0 - 0.3 * wilt));
     let ctrl = base + vec2(sway * 0.3, -len * 0.62);
     let at = |s: f32| base * ((1.0 - s) * (1.0 - s)) + ctrl * (2.0 * (1.0 - s) * s) + tip * (s * s);
@@ -932,22 +983,22 @@ fn plant(pen: &Pen, p: &Pose) -> Anchors {
     let n = 14;
     for i in 0..n {
         let (s0, s1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
-        pen.line(&[at(s0), at(s1)], 3.4 - 1.6 * s0, vein);
+        pen.line(&[at(s0), at(s1)], 3.8 - 1.6 * s0, vein);
     }
-    // the seed leaves wither once the plant has grown up
+    // seed leaves wither once the plant has grown up
     let seedling = 1.0 - smoothstep(0.55, 0.9, grow);
     if seedling > 0.0 {
         for side in [-1.0f32, 1.0] {
-            let a = 0.45 - 0.9 * wilt;
+            let a = 0.48 - 0.9 * wilt;
             let dir = vec2(side * a.cos(), -a.sin());
-            let size = 6.0 * seedling;
-            let shape = ellipse(at((3.0 / len).min(1.0)) + dir * size * 0.55, vec2(size * 0.55, size * 0.32), dir.y.atan2(dir.x));
-            pen.fill(&shape, mix(rgb(0xA4E487), rgb(0xD8C46E), dry));
-            pen.outline(&shape, 0.8, vein);
+            let size = 6.8 * seedling;
+            let shape = ellipse(at((3.2 / len).min(1.0)) + dir * size * 0.55, vec2(size * 0.58, size * 0.38), dir.y.atan2(dir.x));
+            pen.fill(&shape, mix(rgb(0xA4E887), rgb(0xDCC770), dry));
+            pen.outline(&shape, 1.4, vein);
         }
     }
-    // real leaves unfold one after another up the stem
-    for (i, (d, size)) in [(10.0f32, 15.0f32), (18.0, 14.5), (26.0, 13.5), (34.0, 12.0), (42.0, 10.5)].into_iter().enumerate() {
+    // plump kawaii leaves unfold up the stem
+    for (i, (d, size)) in [(10.0f32, 16.0f32), (18.0, 15.5), (26.0, 14.5), (34.0, 13.0), (42.0, 11.5)].into_iter().enumerate() {
         if len < d + 0.5 {
             break;
         }
@@ -957,47 +1008,54 @@ fn plant(pen: &Pen, p: &Pose) -> Anchors {
         let dir = rotate(along(s), side * ((0.25 + 0.75 * age) * 1.05 + 0.9 * wilt));
         leaf_shape(pen, at(s), dir, size * (0.25 + 0.75 * (1.0 - (1.0 - age) * (1.0 - age))), leaf, leaf_dark, vein);
     }
-    // a bud swells near the goal and opens into a flower when you get there
+    // a plump bud swells near the goal and opens into a kawaii sakura blossom
     let bud = smoothstep(0.52, 0.8, grow);
     let open = if p.mood == Mood::Done { 1.0 } else { smoothstep(0.82, 1.0, grow) };
     let up = along(1.0);
     if open > 0.05 {
-        flower(pen, tip + up * 2.0, open, dry);
+        flower(pen, tip + up * 2.5, open, dry);
     } else if bud > 0.0 {
-        let shape = ellipse(tip + up * (1.0 + 3.0 * bud), vec2(1.0 + 3.6 * bud, 0.8 + 2.3 * bud), up.y.atan2(up.x));
-        pen.fill(&shape, mix(rgb(0x8EDB7E), rgb(0xFF9EC2), bud * bud));
-        pen.outline(&shape, 1.0, vein);
+        let shape = ellipse(tip + up * (1.2 + 3.2 * bud), vec2(1.4 + 4.0 * bud, 1.2 + 2.8 * bud), up.y.atan2(up.x));
+        pen.fill(&shape, mix(rgb(0x8EDB7E), rgb(0xFFA2C4), bud * bud));
+        pen.outline(&shape, 1.5, vein);
         for side in [-1.0f32, 1.0] {
-            pen.fill(&[tip + rotate(up, side * 1.2) * 1.2, tip + rotate(up, side * 0.45) * (2.5 + 3.0 * bud), tip + up * 0.6], leaf_dark);
+            pen.fill(&[tip + rotate(up, side * 1.2) * 1.4, tip + rotate(up, side * 0.45) * (2.6 + 3.2 * bud), tip + up * 0.6], leaf_dark);
         }
     }
 
-    let (clay, clay_low, edge) = (rgb(0xFFF3E6), rgb(0xF1D8BF), rgb(0xC39876));
-    let pot = [vec2(-23.0, -37.0), vec2(23.0, -37.0), vec2(18.0, -1.0), vec2(-18.0, -1.0)];
+    // plump rounded ceramic pot
+    let (clay, clay_low, edge) = (rgb(0xFFF5EA), rgb(0xEED0B4), rgb(0xB07855));
+    let mut pot = vec![vec2(-23.5, -38.0), vec2(23.5, -38.0)];
+    pot.extend(arc(vec2(14.5, -5.0), vec2(4.0, 4.0), 0.0, PI * 0.5));
+    pot.extend(arc(vec2(-14.5, -5.0), vec2(4.0, 4.0), PI * 0.5, PI));
     pen.gradient(&pot, clay, clay_low);
-    pen.outline(&pot, 2.0, edge);
-    pen.fill(&[vec2(-22.2, -31.0), vec2(22.2, -31.0), vec2(21.6, -26.5), vec2(-21.6, -26.5)], rgb(0x8FCDEB));
-    let rim = rounded_rect(vec2(-27.0, -44.5), vec2(27.0, -35.5), 3.0);
-    pen.gradient(&rim, rgb(0xFFF8F0), rgb(0xF6E3CE));
-    pen.outline(&rim, 2.0, edge);
-    face(pen, Face { c: vec2(0.0, -16.5), gap: 8.5, k: 0.8 }, p);
-    Anchors { sweat: vec2(22.0, -52.0), zzz: vec2(24.0, -70.0), top: (tip.y - 8.0).min(-60.0), pour: vec2(0.0, -46.0), dry: true }
+    // glazed pastel-blue stripe and vertical ceramic highlight
+    pen.fill(&[vec2(-22.5, -31.8), vec2(22.5, -31.8), vec2(21.8, -26.8), vec2(-21.8, -26.8)], rgb(0x88D0F4));
+    pen.line(&[vec2(-17.8, -34.5), vec2(-15.0, -7.5)], 2.6, rgba(SHINE, 130));
+    pen.outline(&pot, 2.5, edge);
+    let rim = rounded_rect(vec2(-27.5, -46.0), vec2(27.5, -36.5), 4.5);
+    pen.gradient(&rim, rgb(0xFFF9F2), rgb(0xF5E0C9));
+    pen.line(&[vec2(-22.5, -43.0), vec2(-10.0, -43.0)], 2.0, rgba(SHINE, 175));
+    pen.outline(&rim, 2.5, edge);
+    face(pen, Face { c: vec2(0.0, -17.0), gap: 9.0, k: 0.86, cat_mouth: false }, p);
+    Anchors { sweat: vec2(23.0, -52.0), zzz: vec2(24.0, -70.0), top: (tip.y - 10.0).min(-62.0), pour: vec2(0.0, -46.0), dry: true }
 }
 
-/// A leaf from `base` along `dir`, two-toned, with its midrib.
+/// A plump kawaii leaf from `base` along `dir`, two-toned with glossy sheen and clear outline.
 fn leaf_shape(pen: &Pen, base: Vec2, dir: Vec2, len: f32, light: Color32, dark: Color32, vein: Color32) {
     let n = vec2(-dir.y, dir.x);
     let k = 12;
-    let edge = |s: f32, side: f32| base + dir * (len * s) + n * (side * len * 0.3 * (PI * s).sin().max(0.0).powf(0.75) * (1.0 - 0.25 * s));
+    let edge = |s: f32, side: f32| base + dir * (len * s) + n * (side * len * 0.36 * (PI * s).sin().max(0.0).powf(0.72) * (1.0 - 0.2 * s));
     let one: Vec<Vec2> = (0..=k).map(|i| edge(i as f32 / k as f32, 1.0)).collect();
     let mut shape = one.clone();
     shape.extend((1..k).rev().map(|i| edge(i as f32 / k as f32, -1.0)));
     pen.fill(&shape, light);
     let mut half = one;
     half.extend((1..k).rev().map(|i| base + dir * (len * i as f32 / k as f32)));
-    pen.fill(&half, dark.gamma_multiply(0.5));
-    pen.outline(&shape, 0.8, vein);
-    pen.line(&[base, base + dir * len * 0.9], 0.8, vein);
+    pen.fill(&half, dark.gamma_multiply(0.45));
+    pen.line(&[base + dir * len * 0.22 - n * len * 0.14, base + dir * len * 0.56 - n * len * 0.14], 1.3, rgba(SHINE, 130));
+    pen.outline(&shape, 1.5, vein);
+    pen.line(&[base, base + dir * len * 0.85], 1.1, vein);
 }
 
 /// A long leaf of a water plant from `base`, leaning `lean` from upright and arching by `curl`
@@ -1032,27 +1090,26 @@ fn arched_leaf(pen: &Pen, base: Vec2, lean: f32, curl: f32, len: f32) {
     }
     pen.painter.add(Shape::mesh(mesh));
     left.extend(right.into_iter().rev());
-    pen.outline(&left, 0.6, dark);
-    pen.line(&spine[..n - 1], 0.5, mix(light, dark, 0.7));
+    pen.outline(&left, 1.0, dark);
+    pen.line(&spine[..n - 1], 0.6, mix(light, dark, 0.7));
 }
 
-/// A flower facing you, from a tight bud (`open` = 0) to full bloom (1).
+/// A plump kawaii 5-petal blossom, from a tight bud (`open` = 0) to full bloom (1).
 fn flower(pen: &Pen, c: Vec2, open: f32, dry: f32) {
-    let (petal, deep) = (mix(rgb(0xFFC0D6), rgb(0xE8C9A0), dry), mix(rgb(0xFF7FAE), rgb(0xC9A27A), dry));
-    let len = 7.5 * (0.35 + 0.65 * open);
-    for j in 0..6 {
-        let a = j as f32 / 6.0 * TAU - PI / 2.0 + 0.26;
-        let dir = vec2(a.cos(), a.sin());
-        let shape = ellipse(c + dir * len * 0.55, vec2(len * 0.55, len * 0.26 * (0.6 + 0.4 * open)), a);
-        pen.fill(&shape, petal);
-        pen.fill(&ellipse(c + dir * len * 0.3, vec2(len * 0.28, len * 0.13), a), deep.gamma_multiply(0.6));
-        pen.outline(&shape, 0.6, deep);
-    }
-    pen.dot(c, 2.8 * (0.6 + 0.4 * open), SPARK);
+    let (petal, deep, edge) = (mix(rgb(0xFFBED4), rgb(0xE8C9A0), dry), mix(rgb(0xFF84B0), rgb(0xC9A27A), dry), mix(rgb(0xC8507A), rgb(0x9E7A56), dry));
+    let len = 8.4 * (0.35 + 0.65 * open);
     for j in 0..5 {
-        let a = j as f32 / 5.0 * TAU;
-        pen.dot(c + vec2(a.cos(), a.sin()) * 1.4, 0.45, rgb(0xE8962E));
+        let a = j as f32 / 5.0 * TAU - PI / 2.0;
+        let dir = vec2(a.cos(), a.sin());
+        let shape = ellipse(c + dir * len * 0.56, vec2(len * 0.56, len * 0.36 * (0.65 + 0.35 * open)), a);
+        pen.fill(&shape, petal);
+        pen.fill(&ellipse(c + dir * len * 0.32, vec2(len * 0.28, len * 0.17), a), deep.gamma_multiply(0.55));
+        pen.outline(&shape, 1.2, edge);
     }
+    let cr = 3.2 * (0.6 + 0.4 * open);
+    pen.fill(&ellipse(c, vec2(cr, cr), 0.0), SPARK);
+    pen.outline(&ellipse(c, vec2(cr, cr), 0.0), 1.0, rgb(0xD98B26));
+    pen.dot(c + vec2(-0.9, -0.9), cr * 0.3, rgba(SHINE, 210));
 }
 
 // ---------------------------------------------------------------- fishbowl
@@ -1086,7 +1143,7 @@ fn fishbowl(pen: &Pen, p: &Pose, water: &Water, f: &Fish) -> Anchors {
     let bowl = arc(BOWL_C, vec2(BOWL_R, BOWL_R), -a, PI + a);
     pen.gradient(&bowl, rgba(0xF1FAFF, 85), rgba(0xDDF3FF, 110));
     let level = bowl_level(p.fill);
-    wavy_water(pen, &bowl, level, water, rgba(0xB4EBFC, 215), rgba(0x5FBDEE, 235), None);
+    wavy_water(pen, &bowl, level, water, rgba(0xB4EEFF, 220), rgba(0x56BAEE, 240), None, true);
     // sand: lighter on top, darker where the glass curves away, with grains in it
     let (light, low, side) = (rgb(0xF6E1B4), rgb(0xD9B47A), rgb(0xBF9A63));
     strips(
@@ -1180,131 +1237,96 @@ fn fishbowl(pen: &Pen, p: &Pose, water: &Water, f: &Fish) -> Anchors {
         }
     }
     goldfish(pen, f, p);
-    // glass with some thickness and two shines
+    // glass with some thickness, juicy sheen and cohesive kawaii outline
     let r = BOWL_R;
-    pen.line(&arc(BOWL_C, vec2(r - 2.3, r - 2.3), -a + 0.06, PI + a - 0.06), 1.3, rgba(SHINE, 150));
-    pen.line(&bowl, 2.4, rgb(0x76B6DB));
-    pen.line(&arc(BOWL_C, vec2(r - 7.0, r - 7.0), PI * 0.6, PI * 0.92), 4.0, rgba(SHINE, 170));
-    pen.line(&arc(BOWL_C, vec2(r - 7.0, r - 7.0), PI * 1.66, PI * 1.76), 3.0, rgba(SHINE, 140));
+    pen.line(&arc(BOWL_C, vec2(r - 2.4, r - 2.4), -a + 0.06, PI + a - 0.06), 1.6, rgba(SHINE, 165));
+    pen.line(&bowl, 2.5, rgb(0x5AA9D6));
+    pen.line(&arc(BOWL_C, vec2(r - 7.0, r - 7.0), PI * 0.6, PI * 0.92), 4.2, rgba(SHINE, 185));
+    pen.line(&arc(BOWL_C, vec2(r - 7.0, r - 7.0), PI * 1.65, PI * 1.77), 3.2, rgba(SHINE, 155));
     let lip = (r * r - 36.0 * 36.0).sqrt();
-    let rim = ellipse(vec2(0.0, -80.0), vec2(lip + 2.2, 4.2), 0.0);
-    pen.fill(&rim, rgba(0xEAF8FF, 130));
-    pen.fill(&ellipse(vec2(0.0, -80.3), vec2(lip - 1.5, 2.4), 0.0), rgba(0x9ED6F0, 150));
-    pen.outline(&rim, 2.2, rgb(0x76B6DB));
+    let rim = ellipse(vec2(0.0, -80.0), vec2(lip + 2.2, 4.4), 0.0);
+    pen.fill(&rim, rgba(0xEFFAFF, 150));
+    pen.fill(&ellipse(vec2(0.0, -80.3), vec2(lip - 1.5, 2.5), 0.0), rgba(0x98D8F5, 160));
+    pen.outline(&rim, 2.4, rgb(0x5AA9D6));
     Anchors { sweat: vec2(33.0, -72.0), zzz: vec2(30.0, -78.0), top: -84.0, pour: vec2(0.0, level), dry: false }
 }
 
-/// A goldfish seen from the side. It beats its veil tail (the tips trail behind each beat and look
-/// shorter as they sweep), turns edge-on halfway through a turn, paddles with its little fins and
-/// gulps.
+/// A chubby kawaii goldfish matching the rest of the buddy family: round tangerine body, flowy
+/// peach veil tail, rosy cheek and big expressive eyes that follow every mood.
 fn goldfish(pen: &Pen, f: &Fish, p: &Pose) {
     let facing = f.facing();
     let sx = if facing.abs() < 0.22 { 0.22f32.copysign(facing) } else { facing };
     let tilt = f.pitch() * sx.signum();
     let tf = |v: Vec2| f.pos + rotate(vec2(v.x * sx, v.y), tilt);
     let m = |vs: &[Vec2]| -> Vec<Vec2> { vs.iter().map(|&v| tf(v)).collect() };
-    let (fin_root, fin_tip, fin_edge, ray) = (rgba(0xF06A22, 215), rgba(0xFFB878, 95), rgba(0xFFE6CC, 190), rgba(0xD95A16, 120));
+    let (body_top, body_low, belly, line) = (rgb(0xFFB85C), rgb(0xF46B24), rgba(0xFFF3DA, 200), rgb(0xB84A1A));
+    let (fin_root, fin_tip, fin_edge) = (rgba(0xFF9442, 230), rgba(0xFFD5A6, 155), rgb(0xC95922));
 
-    // the tail: a forked veil, gauzy towards its edge; the tips trail behind each beat
+    // flowy kawaii veil tail, beating smoothly behind the body
     let sweep = f.beat * f.tail.sin();
     let trail = f.beat * (f.tail - 1.0).sin();
-    let len = 12.5 * (1.0 - 0.2 * sweep.abs());
-    let root = -10.4;
+    let len = 11.8 * (1.0 - 0.18 * sweep.abs());
+    let root = -7.2;
     let bend = |x: f32, y: f32| {
         let s = (root - x) / len;
-        vec2(x, y + 2.6 * trail * s.max(0.0).powf(1.5) + 0.8 * sweep * s)
+        vec2(x, y + 2.4 * trail * s.max(0.0).powf(1.5) + 0.8 * sweep * s)
     };
-    let hub = vec2(root + 0.4, 0.0);
+    let hub = vec2(root + 0.6, 0.0);
     let mut keys = vec![hub];
-    for (s, y) in [(0.0f32, -1.7f32), (0.35, -4.2), (0.72, -6.6), (0.98, -7.9), (0.93, -6.4), (0.74, -3.0), (0.62, 0.0)] {
+    for (s, y) in [(0.0f32, -2.2f32), (0.38, -4.8), (0.76, -6.9), (0.98, -7.2), (0.92, -5.2), (0.72, -2.4), (0.6, 0.0)] {
         keys.push(bend(root - len * s, y));
     }
-    for (s, y) in [(0.74f32, 3.0f32), (0.93, 6.4), (0.98, 7.9), (0.72, 6.6), (0.35, 4.2), (0.0, 1.7)] {
+    for (s, y) in [(0.72f32, 2.4f32), (0.92, 5.2), (0.98, 7.2), (0.76, 6.9), (0.38, 4.8), (0.0, 2.2)] {
         keys.push(bend(root - len * s, y));
     }
-    // a fin: a fan from its root through `keys`, with rays towards `rays` and a light edge
-    let fin = |hub: Vec2, keys: &[Vec2], rays: &[Vec2]| {
-        let shape = m(&spline(keys, 4));
-        fan(pen, tf(hub), &shape, fin_root, fin_tip);
-        for &e in rays {
-            pen.line(&m(&[hub + (e - hub) * 0.15, hub + (e - hub) * 0.9]), 0.35, ray);
-        }
-        pen.outline(&shape, 0.5, fin_edge);
-    };
-    fin(hub, &keys, &keys[2..13]);
-    // fins behind the body: dorsal, pelvic and anal
-    let ripple = 0.5 * trail;
-    for (root, edge) in [
-        (vec2(0.0, -4.6), [vec2(5.2, -4.8), vec2(3.4, -9.0), vec2(-0.8, -11.4 + ripple), vec2(-4.4, -8.6 + ripple), vec2(-5.6, -4.6)]),
-        (vec2(-1.2, 4.4), [vec2(1.4, 4.5), vec2(-0.6, 8.0), vec2(-3.8, 9.4 + ripple), vec2(-4.0, 7.0), vec2(-3.0, 4.2)]),
-        (vec2(-7.0, 3.0), [vec2(-5.0, 3.2), vec2(-6.6, 6.0), vec2(-9.6, 7.4 + ripple), vec2(-9.8, 5.0), vec2(-8.8, 2.4)]),
-    ] {
-        fin(root, &[root, edge[0], edge[1], edge[2], edge[3], edge[4]], &edge[1..4]);
-    }
-    // the body: rounded head, tapering to the tail
-    let profile = |s: f32| if s < 0.32 { (1.0 - ((0.32 - s) / 0.32).powi(2)).max(0.0).sqrt() } else { 1.0 - ((s - 0.32) / 0.68).powf(1.7) * 0.84 };
-    let back = |x: f32| -6.3 * profile((12.0 - x) / 23.0);
-    let belly = |x: f32| {
-        let s = (12.0 - x) / 23.0;
-        5.6 * profile(s) + 0.5 * (PI * s).sin()
-    };
-    let steps = 22;
-    let mut body: Vec<Vec2> = (0..=steps).map(|i| 12.0 - 23.0 * i as f32 / steps as f32).map(|x| vec2(x, belly(x))).collect();
-    body.extend((1..steps).rev().map(|i| 12.0 - 23.0 * i as f32 / steps as f32).map(|x| vec2(x, back(x))));
-    let outline = m(&body);
-    pen.gradient(&outline, rgb(0xE5531A), rgb(0xFFC67E));
-    // a pale belly, a darker back, and a wet sheen along the top
-    pen.fill(&m(&ellipse(vec2(0.5, 3.4), vec2(9.0, 1.9), 0.04)), rgba(0xFFF0D6, 130));
-    pen.fill(&m(&ellipse(vec2(-1.0, -4.2), vec2(9.0, 1.4), -0.03)), rgba(0xC2410F, 75));
-    // scales: staggered rows of little arcs, clear of the head and the edges
-    for row in -3i32..=3 {
-        for col in 0..9 {
-            let x = 5.2 - col as f32 * 1.9 - if row % 2 == 0 { 0.0 } else { 0.95 };
-            let y = row as f32 * 1.45;
-            if y > back(x) + 1.3 && y < belly(x) - 1.2 {
-                let scale = m(&arc(vec2(x, y), vec2(1.05, 1.2), PI * 0.62, PI * 1.38));
-                pen.line(&scale, 0.4, rgba(0xFFE6B8, 95));
-                pen.line(&scale.iter().map(|&v| v + vec2(0.25 * sx, 0.1)).collect::<Vec<_>>(), 0.3, rgba(0xB8430F, 45));
-            }
-        }
-    }
-    let lateral: Vec<Vec2> = (0..12).map(|i| 7.0 - i as f32 * 1.35).map(|x| vec2(x, -0.8 + 0.25 * (x * 0.4).sin())).collect();
-    for &d in &lateral {
-        pen.dot(tf(d), 0.17, rgba(0xB8481A, 110));
-    }
-    let sheen: Vec<Vec2> = (0..=10).map(|i| 9.0 - i as f32 * 1.3).map(|x| vec2(x, back(x) + 1.2)).collect();
-    pen.line(&m(&sheen), 0.8, rgba(SHINE, 85));
-    // the gill cover, with a soft shadow behind it
-    pen.line(&m(&arc(vec2(9.0, 0.4), vec2(3.8, 4.6), PI * 0.64, PI * 1.36)), 1.2, rgba(0xC0400F, 55));
-    pen.line(&m(&arc(vec2(9.6, 0.4), vec2(3.8, 4.6), PI * 0.62, PI * 1.38)), 0.7, rgba(0xB84A18, 150));
-    pen.outline(&outline, 0.7, rgba(0xC0501E, 150));
-    // pectoral fin, paddling
+    let tail_shape = m(&spline(&keys, 4));
+    fan(pen, tf(hub), &tail_shape, fin_root, fin_tip);
+    pen.outline(&tail_shape, 1.2, fin_edge);
+
+    // plump rounded dorsal and belly fins
+    let ripple = 0.45 * trail;
+    let dorsal = m(&capsule_drop(vec2(-3.2, -9.8 + ripple), 2.2, vec2(1.5, -5.2), 3.6));
+    pen.gradient(&dorsal, rgb(0xFFBE73), rgb(0xF68436));
+    pen.outline(&dorsal, 1.2, fin_edge);
+    let pelvic = m(&ellipse(vec2(-1.8, 6.6 + ripple * 0.4), vec2(3.2, 1.9), -0.35));
+    pen.fill(&pelvic, rgb(0xFFA75B));
+    pen.outline(&pelvic, 1.1, fin_edge);
+
+    // chubby round kawaii body
+    let body = m(&ellipse(vec2(1.5, 0.0), vec2(9.6, 6.9), 0.0));
+    pen.gradient(&body, body_top, body_low);
+    pen.fill(&m(&ellipse(vec2(2.0, 3.6), vec2(7.2, 2.6), 0.04)), belly);
+    // soft glossy top highlight along the rounded back
+    pen.line(&m(&arc(vec2(1.5, 0.0), vec2(7.0, 4.8), PI * 1.16, PI * 1.66)), 1.5, rgba(SHINE, 155));
+    pen.outline(&body, 1.7, line);
+
+    // paddling cute little pectoral fin
     let a = 0.55 + 0.5 * f.fin.sin();
     let dir = vec2(-a.cos(), a.sin());
-    let pectoral = m(&ellipse(vec2(5.2, 2.8) + dir * 2.4, vec2(2.6, 1.15), dir.y.atan2(dir.x)));
-    pen.fill(&pectoral, rgba(0xFFA052, 190));
-    for k in [-0.5f32, 0.5] {
-        pen.line(&m(&[vec2(5.2, 2.8) + dir * 0.6, vec2(5.2, 2.8) + dir * 4.4 + vec2(-dir.y, dir.x) * k]), 0.3, ray);
-    }
-    pen.outline(&pectoral, 0.5, fin_edge);
-    // eye, nostril, mouth
-    let eye = tf(vec2(8.4, -1.5));
-    pen.dot(eye, 2.15, rgb(0xC9601E));
-    pen.dot(eye, 1.9, rgb(0xF5D27F));
-    pen.dot(eye, 1.3, rgb(0x1C110A));
-    pen.dot(eye + vec2(-0.45, -0.5), 0.5, Color32::WHITE);
-    pen.dot(eye + vec2(0.5, 0.45), 0.22, rgba(SHINE, 180));
-    if p.mood == Mood::Asleep {
-        let lid = clip(&ellipse(eye, vec2(2.2, 2.2), 0.0), eye.y + 0.2, 0.0, false);
-        pen.fill(&lid, rgb(0xF07A2E));
-        pen.line(&[eye + vec2(-2.1, 0.2), eye + vec2(2.1, 0.2)], 0.5, rgba(0x8C3A12, 200));
-    }
-    pen.dot(tf(vec2(10.7, -2.5)), 0.3, rgba(0x7A2E0C, 200));
+    let pectoral = m(&ellipse(vec2(3.4, 3.0) + dir * 2.1, vec2(2.8, 1.6), dir.y.atan2(dir.x)));
+    pen.fill(&pectoral, rgb(0xFFB368));
+    pen.outline(&pectoral, 1.1, fin_edge);
+
+    // rosy cheek blush and big expressive kawaii eye
+    let blush = match p.mood {
+        Mood::Happy | Mood::Done => 145,
+        Mood::Thirsty | Mood::Parched => 55,
+        _ => 100,
+    };
+    pen.fill(&m(&ellipse(vec2(5.0, 2.2), vec2(2.1, 1.2), 0.0)), rgba(BLUSH, blush));
+    let eye_at = tf(vec2(6.0, -1.2));
+    let (eyes, _) = expression(p);
+    eye(pen, eye_at, 0.48, eyes, p, -sx.signum());
+
+    // cute expressive mouth (gulps round when feeding or gasping)
     let open = f.mouth();
+    let mouth_at = tf(vec2(10.0, 1.3));
     if open > 0.05 {
-        pen.fill(&ellipse(tf(vec2(11.6, 0.9)), vec2(0.45 + 0.5 * open, 0.35 + 1.1 * open), 0.0), rgb(0x5A1E0E));
+        pen.fill(&ellipse(mouth_at, vec2(0.7 + 0.65 * open, 0.6 + 1.2 * open), 0.0), MOUTH);
+    } else if matches!(p.mood, Mood::Thirsty | Mood::Parched) {
+        pen.line(&m(&[vec2(10.6, 1.8), vec2(9.6, 1.3), vec2(8.8, 1.8)]), 0.85, line);
     } else {
-        pen.line(&m(&[vec2(12.0, 0.7), vec2(10.9, 1.2)]), 0.5, rgb(0x8C3A12));
+        pen.line(&m(&[vec2(10.7, 1.0), vec2(9.8, 1.6), vec2(8.8, 1.3)]), 0.9, line);
     }
 }
 
@@ -1329,10 +1351,10 @@ fn beach_bottom(x: f32) -> f32 {
 fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     let level = sea_level(p.fill);
     let basin = rounded_rect(vec2(-48.5, -56.0), vec2(48.5, 0.0), 6.0);
-    let (sea, deep) = (rgb(0x93DBF7), rgb(0x2B83CC));
+    let (sea, deep) = (rgb(0x8BE0FA), rgb(0x2884CE));
     // the open sea behind the beach: the water in front is see-through, so the sand shows under it
-    wavy_water(pen, &basin, level, water, sea, deep, Some(p.drift));
-    let (sand, sand_low) = (rgb(0xF6E0AE), rgb(0xDDB574));
+    wavy_water(pen, &basin, level, water, sea, deep, Some(p.drift), false);
+    let (sand, sand_low) = (rgb(0xFCE7B4), rgb(0xE2BA78));
     strips(
         pen,
         -48.0,
@@ -1347,13 +1369,7 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
             vec2(x, dune(x))
         })
         .collect();
-    pen.line(&crest, 0.9, rgb(0xFBEBC4));
-    // layers in the sand, following the slope
-    for (x, d) in [(-41.0f32, 2.2f32), (-33.0, 3.6), (-24.0, 2.0), (-16.0, 4.4), (17.0, 3.0), (25.0, 4.6), (33.0, 2.4), (41.0, 3.4)] {
-        let layer: Vec<Vec2> = (0..=10).map(|i| x - 3.5 + 0.7 * i as f32).map(|u| vec2(u, dune(u) + d + 0.25 * (u * 1.7).sin())).collect();
-        pen.line(&layer, 0.5, rgba(0xC09A60, 90));
-        pen.line(&layer.iter().map(|&v| v - vec2(0.0, 0.45)).collect::<Vec<_>>(), 0.35, rgba(0xFFF5DC, 110));
-    }
+    pen.line(&crest, 1.1, rgb(0xFFF1CF));
     // the wet line the sea leaves on the sand
     strips(
         pen,
@@ -1361,25 +1377,25 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
         48.0,
         120,
         |x| (dune(x) < level).then(|| (dune(x).max(level - 2.8), level)),
-        |_, y| rgba(0xB48A52, ((1.0 - (level - y) / 2.8) * 120.0) as u8),
+        |_, y| rgba(0xB98D52, ((1.0 - (level - y) / 2.8) * 115.0) as u8),
     );
-    for i in 0..44 {
-        let x = -45.0 + ((i * 37) % 90) as f32 + (i % 3) as f32 * 0.3;
-        let y = dune(x) + 1.0 + (-dune(x) - 1.5) * ((i * 13) % 10) as f32 / 10.0;
-        pen.dot(vec2(x, y), 0.32 + (i % 3) as f32 * 0.12, if i % 4 == 0 { rgba(SHINE, 150) } else { rgba(0xB7894E, 130) });
+    for i in 0..32 {
+        let x = -44.0 + ((i * 37) % 88) as f32 + (i % 3) as f32 * 0.3;
+        let y = dune(x) + 1.2 + (-dune(x) - 1.8) * ((i * 13) % 10) as f32 / 10.0;
+        pen.dot(vec2(x, y), 0.36 + (i % 3) as f32 * 0.14, if i % 4 == 0 { rgba(SHINE, 160) } else { rgba(0xBA8E52, 115) });
     }
-    // what lives on the sea floor: rocks, shells, a starfish and seagrass
+    // what lives on the sea floor: smooth rocks, shells, a starfish and seagrass
     rock(pen, vec2(-22.0, dune(-22.0) - 1.0), vec2(4.0, 2.6));
     rock(pen, vec2(41.5, dune(41.5) - 0.6), vec2(2.6, 1.7));
     for (x, r) in [(-39.5f32, 0.9f32), (-38.2, 0.6), (-27.0, 1.1), (26.0, 1.0), (33.0, 0.7)] {
-        pen.fill(&ellipse(vec2(x, dune(x) + 0.2), vec2(r * 1.4, r), 0.0), rgb(0xB9B2A6));
-        pen.dot(vec2(x - r * 0.4, dune(x) - r * 0.3), r * 0.35, rgba(SHINE, 150));
+        pen.fill(&ellipse(vec2(x, dune(x) + 0.2), vec2(r * 1.4, r), 0.0), rgb(0xC2B9AC));
+        pen.dot(vec2(x - r * 0.4, dune(x) - r * 0.3), r * 0.35, rgba(SHINE, 160));
     }
-    shell(pen, vec2(-35.0, dune(-35.0) + 0.3), 1.0);
-    shell(pen, vec2(-30.5, dune(-30.5) + 0.3), 0.6);
-    shell(pen, vec2(45.0, dune(45.0) + 0.3), 0.55);
-    snail(pen, vec2(29.5, dune(29.5) - 0.9), 1.6);
-    starfish(pen, vec2(37.0, dune(37.0) + 0.6), 3.0);
+    shell(pen, vec2(-35.0, dune(-35.0) + 0.3), 1.05);
+    shell(pen, vec2(-30.5, dune(-30.5) + 0.3), 0.65);
+    shell(pen, vec2(45.0, dune(45.0) + 0.3), 0.6);
+    snail(pen, vec2(29.5, dune(29.5) - 0.9), 1.65);
+    starfish(pen, vec2(37.0, dune(37.0) + 0.6), 3.3);
     for (x, blades, tall) in [(-44.0f32, 4, 8.0f32), (-17.0, 3, 6.0), (34.5, 4, 7.5)] {
         seagrass(pen, vec2(x, dune(x) + 0.4), blades, tall, level, p.drift);
     }
@@ -1394,12 +1410,12 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     }
 
     // stranded on the sand until the sea is deep enough to float it
-    let rest = -15.9;
-    let afloat = level + 9.5 + water.height(0.56) * 0.8;
+    let rest = -15.6;
+    let afloat = level + 10.5 + water.height(0.56) * 0.8;
     let bottom = afloat.min(rest);
     let lift = ((rest - afloat) / 5.0).clamp(0.0, 1.0);
     if lift < 1.0 {
-        pen.shadow(vec2(3.0, -15.7), vec2(31.0, 3.2), (75.0 * (1.0 - lift)) as u8);
+        pen.shadow(vec2(3.0, -15.5), vec2(30.0, 3.4), (70.0 * (1.0 - lift)) as u8);
     }
     let roll = (water.height(0.75) - water.height(0.35)) * 0.012 * lift;
     let dry = (1.0 - lift)
@@ -1408,142 +1424,121 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
             Mood::Thirsty => 0.25,
             _ => 0.0,
         };
-    let pivot = vec2(4.0, -11.0);
+    let pivot = vec2(4.0, -13.0);
     let tf = |v: Vec2| pivot + rotate(v - pivot, roll) + vec2(0.0, bottom);
-    humpback(pen, p, &tf, lift, dry);
+    baby_whale(pen, p, &tf, lift, dry);
     // the sea in front, see-through: clear near the surface, bluer as it gets deep
-    wavy_water(pen, &basin, level, water, sea.gamma_multiply(0.42), deep.gamma_multiply(0.82), Some(p.drift));
-    let head = tf(vec2(24.0, -21.0));
+    wavy_water(pen, &basin, level, water, sea.gamma_multiply(0.42), deep.gamma_multiply(0.82), Some(p.drift), true);
+    let head = tf(vec2(24.0, -25.0));
     let shore = dune(-24.0);
-    Anchors { sweat: head + vec2(6.0, -7.0), zzz: head + vec2(3.0, -13.0), top: bottom - 30.0, pour: vec2(-24.0, level.min(shore)), dry: shore < level }
+    Anchors { sweat: head + vec2(7.0, -5.0), zzz: head + vec2(4.0, -12.0), top: bottom - 34.0, pour: vec2(-24.0, level.min(shore)), dry: shore < level }
 }
 
-/// A humpback whale facing right, belly at y = 0, placed by `tf`.
-fn humpback(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f32) {
+/// Varadita, a chubby kawaii baby whale facing right, belly at y = 0, placed by `tf`.
+fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f32) {
     let m = |vs: &[Vec2]| -> Vec<Vec2> { vs.iter().map(|&v| tf(v)).collect() };
-    let grey = rgb(0x8E9AA4);
-    let (back, flank) = (mix(rgb(0x3D5E7E), grey, dry), mix(rgb(0x8FAAC2), grey, dry));
-    let (pale, pale_low) = (mix(rgb(0xE8EEF3), grey, dry * 0.6), mix(rgb(0xC2D2DF), grey, dry * 0.6));
-    let line = rgb(0x22405B);
-    let wag = (p.time * 9.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 0.25;
+    let grey = rgb(0x9BB0C2);
+    let (back, flank) = (mix(rgb(0x76BCEF), grey, dry), mix(rgb(0x4A8BC8), grey, dry));
+    let (pale, pale_low) = (mix(rgb(0xF5FBFF), grey, dry * 0.5), mix(rgb(0xD2EBFA), grey, dry * 0.5));
+    let line = rgb(0x275482);
+    let wag = (p.time * 9.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 0.26;
     let swim = lift * (p.drift * 2.1).sin() * 0.14;
 
-    // flukes: they rock up and down as it swims and droop on the sand
-    let pivot = vec2(-30.5, -11.0);
+    // playful twin-arc water spout when floating happily or drinking
+    if (lift > 0.35 && matches!(p.mood, Mood::Happy | Mood::Done)) || p.sip > 0.0 {
+        let spout = vec2(16.5, -27.2);
+        let bounce = 1.0 + 0.12 * (p.drift * 3.5 + p.sip * TAU).sin();
+        for side in [-1.0f32, 1.0] {
+            let jet: Vec<Vec2> = (0..=8)
+                .map(|i| {
+                    let s = i as f32 / 8.0;
+                    spout + vec2(side * (1.2 + 7.5 * s), -(10.5 * s * (1.0 - 0.52 * s)) * bounce)
+                })
+                .collect();
+            pen.line(&m(&jet), 2.1, rgba(0x88E5FF, 210));
+            pen.dot(tf(jet[8] + vec2(side * 1.4, 1.4)), 1.35, rgb(0x88E5FF));
+        }
+    }
+
+    // bouncy plush heart-shaped tail flukes
+    let pivot = vec2(-25.5, -12.0);
     let angle = swim + wag - (1.0 - lift) * 0.06;
-    for lobe in [
-        [vec2(-30.0, -12.6), vec2(-36.0, -15.8), vec2(-46.0, -19.6), vec2(-41.6, -13.0), vec2(-32.0, -11.2)],
-        [vec2(-32.0, -11.0), vec2(-41.6, -10.6), vec2(-46.5, -5.0), vec2(-37.0, -7.4), vec2(-30.0, -9.6)],
-    ] {
+    for tip in [vec2(-39.5, -21.5), vec2(-39.0, -3.5)] {
+        let lobe = capsule_drop(pivot, 2.8, tip, 4.8);
         let pts: Vec<Vec2> = lobe.iter().map(|&v| tf(pivot + rotate(v - pivot, angle))).collect();
         pen.gradient(&pts, back, flank);
-        pen.outline(&pts, 1.2, line);
+        pen.outline(&pts, 2.2, line);
     }
-    let dorsal = m(&[vec2(-15.5, -17.0), vec2(-11.8, -22.8), vec2(-4.5, -20.0)]);
-    pen.fill(&dorsal, back);
-    pen.outline(&dorsal, 1.2, line);
 
+    // cute little rounded dorsal fin
+    let dorsal = m(&ellipse(vec2(-6.0, -25.8), vec2(5.2, 3.2), -0.45));
+    pen.gradient(&dorsal, back, flank);
+    pen.outline(&dorsal, 2.2, line);
+
+    // chubby convex kawaii whale silhouette
     let shape = [
-        vec2(40.0, -9.0),
-        vec2(34.0, -4.5),
-        vec2(26.0, -1.2),
-        vec2(16.0, 0.0),
-        vec2(4.0, 0.3),
-        vec2(-8.0, -0.8),
-        vec2(-18.0, -4.0),
-        vec2(-26.0, -7.2),
-        vec2(-31.0, -9.6),
-        vec2(-31.0, -12.4),
-        vec2(-24.0, -15.0),
-        vec2(-12.0, -19.0),
-        vec2(0.0, -21.4),
-        vec2(12.0, -22.2),
-        vec2(22.0, -20.8),
-        vec2(30.0, -17.2),
-        vec2(36.0, -13.0),
+        vec2(34.0, -10.5),
+        vec2(32.5, -18.0),
+        vec2(26.0, -24.5),
+        vec2(14.0, -27.8),
+        vec2(0.0, -27.2),
+        vec2(-13.0, -23.0),
+        vec2(-23.0, -16.5),
+        vec2(-26.5, -11.5),
+        vec2(-22.0, -7.2),
+        vec2(-10.0, -2.5),
+        vec2(8.0, 0.0),
+        vec2(24.5, -1.2),
+        vec2(31.5, -5.0),
     ];
     let local = spline(&shape, 8);
     let body = m(&local);
     pen.gradient(&body, back, flank);
-    // the pale throat and its grooves
-    pen.gradient(&m(&clip(&local, -2.0, -1.0 / 6.0, true)), pale, pale_low);
-    for k in 0..5 {
+
+    // creamy sky belly and gentle grooves
+    pen.gradient(&m(&clip(&local, -5.5, -0.10, true)), pale, pale_low);
+    for k in 0..4 {
         let kf = k as f32;
-        let groove: Vec<Vec2> = local[..64]
+        let groove: Vec<Vec2> = local[64..]
             .iter()
-            .filter(|v| v.x > -4.0 + 2.0 * kf && v.x < 33.0 - 1.5 * kf)
-            .map(|&v| v - vec2(0.0, 1.3 + 1.25 * kf))
-            .filter(|v| v.y > -2.0 - v.x / 6.0 + 0.4)
+            .filter(|v| v.x > -2.0 + 2.5 * kf && v.x < 29.0 - 2.0 * kf)
+            .map(|&v| v - vec2(0.0, 1.5 + 1.5 * kf))
+            .filter(|v| v.y > -5.5 - v.x * 0.10 + 0.8)
             .collect();
-        pen.line(&m(&groove), 0.5, rgba(0x86A0B6, 150));
+        pen.line(&m(&groove), 0.75, rgba(0x8DC2E4, 155));
     }
-    // weathered skin: darker blotches and the pale scars of a long life at sea
-    for (x, y, rx, ry) in
-        [(-6.0f32, -15.0f32, 2.4f32, 1.1f32), (3.5, -17.6, 1.7, 0.8), (-14.0, -12.0, 1.5, 0.7), (9.5, -15.4, 1.2, 0.6), (-19.5, -9.6, 1.0, 0.5)]
-    {
-        pen.fill(&m(&ellipse(vec2(x, y), vec2(rx, ry), -0.12)), mix(back, line, 0.45).gamma_multiply(0.35));
-    }
-    for scar in [
-        [vec2(-2.5, -17.4), vec2(0.5, -18.4), vec2(3.0, -18.9)],
-        [vec2(-11.0, -14.4), vec2(-8.6, -15.4), vec2(-6.4, -16.0)],
-        [vec2(10.0, -19.4), vec2(12.4, -19.9), vec2(14.6, -19.8)],
-    ] {
-        pen.line(&m(&scar), 0.45, rgba(0xE4EDF3, 120).gamma_multiply(1.0 - dry * 0.5));
-    }
-    let ridge: Vec<Vec2> = local[72..].iter().filter(|v| v.x > -18.0 && v.x < 30.0).map(|&v| v + vec2(0.0, 1.8)).collect();
-    pen.line(&m(&ridge), 1.6, rgba(SHINE, 55));
-    // mouth, eye and brow
-    let worried = matches!(p.mood, Mood::Thirsty | Mood::Parched);
-    let corner = if worried { -6.0 } else { -7.8 };
-    pen.line(&m(&[vec2(39.4, -8.5), vec2(33.0, -6.8), vec2(26.0, -6.0), vec2(21.0, -6.3), vec2(19.0, corner)]), 0.9, line);
-    let eye = tf(vec2(17.4, -9.4));
-    match expression(p).0 {
-        Eyes::Open(lid) => {
-            pen.fill(&ellipse(eye, vec2(1.9, 1.55), 0.0), rgb(0x16222E));
-            pen.dot(eye + vec2(-0.55, -0.55), 0.55, Color32::WHITE);
-            if lid > 0.02 {
-                let cover = clip(&ellipse(eye, vec2(1.8, 1.5), 0.0), eye.y - 1.5 + 3.0 * lid, 0.0, false);
-                pen.fill(&cover, mix(back, flank, 0.5));
-            }
+
+    // juicy glossy highlight along the round forehead and back
+    pen.line(&m(&[vec2(6.0, -24.4), vec2(15.5, -24.6), vec2(23.5, -21.8)]), 2.8, rgba(SHINE, 130));
+    pen.dot(tf(vec2(27.5, -18.5)), 1.4, rgba(SHINE, 135));
+    pen.outline(&body, 2.4, line);
+
+    // rosy cheek blush, big sparkling kawaii eye and expressive smile
+    let blush = match p.mood {
+        Mood::Happy | Mood::Done => 145,
+        Mood::Thirsty | Mood::Parched => 55,
+        _ => 100,
+    } + if p.sip > 0.0 { 55 } else { 0 };
+    pen.fill(&m(&ellipse(vec2(16.2, -8.3), vec2(3.5, 2.1), 0.0)), rgba(BLUSH, blush));
+    let (eyes, m_kind) = expression(p);
+    eye(pen, tf(vec2(21.2, -12.8)), 0.68, eyes, p, -1.0);
+    match m_kind {
+        Mouth::O => pen.fill(&ellipse(tf(vec2(30.0, -8.8)), vec2(1.8, 2.2), 0.0), MOUTH),
+        Mouth::Wavy | Mouth::Pant => {
+            pen.line(&m(&[vec2(33.2, -8.6), vec2(29.8, -7.8), vec2(27.0, -8.8), vec2(24.6, -7.8)]), 1.4, line);
         }
-        Eyes::Happy => pen.line(&arc(eye + vec2(0.0, 0.7), vec2(1.6, 1.3), PI * 1.1, PI * 1.9), 0.8, line),
-        Eyes::Shut => pen.line(&arc(eye + vec2(0.0, -0.6), vec2(1.6, 1.1), PI * 0.15, PI * 0.85), 0.8, line),
+        _ => {
+            pen.line(&m(&[vec2(33.4, -9.2), vec2(29.2, -7.5), vec2(24.8, -8.5)]), 1.5, line);
+        }
     }
-    let brow = if worried { [vec2(15.2, -10.9), vec2(19.6, -12.3)] } else { [vec2(15.4, -11.8), vec2(19.4, -12.0)] };
-    pen.line(&m(&brow), 0.6, rgba(0x22405B, 140));
-    // knobs on the head, barnacles on the chin, the blowhole
-    for (x, y) in [(24.5, -19.4), (28.5, -17.6), (32.0, -15.4), (35.0, -12.8), (37.4, -10.4), (36.0, -6.6), (31.5, -4.3)] {
-        pen.dot(tf(vec2(x, y)), 0.7, mix(back, line, 0.5));
-        pen.dot(tf(vec2(x - 0.25, y - 0.25)), 0.28, rgba(SHINE, 90));
-    }
-    let barnacle = |at: Vec2, r: f32| {
-        let blob = ellipse(at, vec2(r * 1.2, r), 0.3);
-        pen.fill(&blob, rgb(0xD9E0E5));
-        pen.outline(&blob, 0.35, rgba(0x7D8E9C, 170));
-    };
-    for (x, y, r) in [(29.0f32, -3.0f32, 1.0f32), (24.0, -1.6, 0.75), (33.5, -5.0, 0.6), (35.6, -7.4, 0.5), (21.4, -1.0, 0.5), (26.6, -2.4, 0.45)] {
-        barnacle(tf(vec2(x, y)), r);
-    }
-    for dx in [0.0, 1.5] {
-        pen.line(&m(&[vec2(12.6 + dx, -22.4), vec2(13.2 + dx, -21.6)]), 0.6, line);
-    }
-    pen.outline(&body, 1.4, line);
-    // the long pectoral fin: hanging in the water, flat on the sand
-    let a = 0.14 + 0.5 * lift + wag * 0.5;
+
+    // cute plump rounded flipper: hanging in the water, resting on the sand
+    let a = 0.18 + 0.45 * lift + wag * 0.45;
     let dir = vec2(-a.cos(), a.sin());
-    let normal = vec2(-dir.y, dir.x);
-    let up = if normal.y < 0.0 { normal } else { -normal };
-    let (shoulder, rot) = (vec2(13.5, -4.8), dir.y.atan2(dir.x));
-    let fin = m(&ellipse(shoulder + dir * 12.5, vec2(12.8, 2.4), rot));
-    pen.fill(&fin, pale);
-    pen.fill(&m(&ellipse(shoulder + dir * 12.0 + up * 1.1, vec2(11.8, 1.1), rot)), back);
-    for s in [-7.0f32, -2.0, 3.0, 8.0] {
-        pen.dot(tf(shoulder + dir * (12.5 + s) - up * 2.0), 0.55, pale_low);
-    }
-    pen.outline(&fin, 1.0, line);
-    for s in [9.0f32, 10.6] {
-        barnacle(tf(shoulder + dir * (12.5 + s) + up * 0.6), 0.46);
-    }
+    let shoulder = vec2(9.0, -6.2);
+    let flipper = m(&capsule_drop(shoulder, 2.8, shoulder + dir * 11.5, 4.0));
+    pen.gradient(&flipper, back, flank);
+    pen.outline(&flipper, 2.0, line);
 }
 
 /// A scallop shell, `k` times the usual size.
@@ -1620,6 +1615,33 @@ fn starfish(pen: &Pen, at: Vec2, r: f32) {
         let side = vec2(-dir.y, dir.x).normalized() * 0.38 * r;
         pen.fill(&[at + side, at + dir * r, at - side], rgb(0xF2944F));
     }
-    pen.dot(at, r * 0.42, rgb(0xF2944F));
-    pen.dot(at, r * 0.16, rgb(0xFFC48A));
+    pen.dot(at, r * 0.42, rgb(0xF69C5E));
+    pen.dot(at, r * 0.18, rgb(0xFFD09C));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_buddy_paints_for_every_mood_and_fill() {
+        let ctx = eframe::egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
+        let water = Water::default();
+        let fish = Fish::default();
+        let moods = [Mood::Asleep, Mood::Done, Mood::Happy, Mood::Fine, Mood::Thirsty, Mood::Parched];
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let painter = ui.painter();
+            for style in Style::ALL {
+                for mood in moods {
+                    for fill in [0.0f32, 0.5, 1.0] {
+                        let pose = Pose { sip: if fill == 0.5 { 0.2 } else { 0.0 }, ..Pose::still(mood, fill) };
+                        let top = paint(painter, rect, Look::Builtin(style), &pose, &water, &fish);
+                        assert!(top.is_finite(), "{style:?} {mood:?} {fill}");
+                    }
+                }
+            }
+        });
+        out.textures_delta.clear();
+    }
 }
