@@ -190,13 +190,13 @@ fn rotate(v: Vec2, a: f32) -> Vec2 {
     vec2(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// Enough segments for a curve to look round at any size we draw (about one per 0.6 art units).
+/// Enough segments for a curve to look round at up to 2× scale without oversampling tiny shapes.
 fn segments(radius: f32, span: f32) -> usize {
-    ((radius * span.abs() / 0.6) as usize).clamp(8, 240)
+    ((radius * span.abs() / 1.8) as usize).clamp(8, 64)
 }
 
 fn ellipse(c: Vec2, r: Vec2, rot: f32) -> Vec<Vec2> {
-    let n = segments(r.x.max(r.y), TAU).max(24);
+    let n = segments(r.x.max(r.y), TAU).clamp(14, 56);
     (0..n)
         .map(|i| {
             let a = i as f32 / n as f32 * TAU;
@@ -294,7 +294,7 @@ fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Col
     // the sea fades out at its sides instead of ending like a box
     let fade = |x: f32| if swell.is_some() { smoothstep(0.0, 9.0, (x - x0).min(x1 - x)) } else { 1.0 };
     let walls = horizontal_span(container, level);
-    let cols = 96;
+    let cols = 48;
     // (x, surface, top and bottom of the container) for each column
     let columns: Vec<Option<(f32, f32, f32, f32)>> = (0..=cols)
         .map(|j| {
@@ -651,7 +651,7 @@ fn eye(pen: &Pen, c: Vec2, k: f32, eyes: Eyes, p: &Pose, side: f32) {
             pen.fill(&shape, INK);
             if h > 2.4 * k {
                 // soft lower-iris glow for lively kawaii eyes
-                pen.fill(&ellipse(c + vec2(0.0, 2.6 * k * h / (5.9 * k)), vec2(2.6 * k, 1.5 * k * h / (5.9 * k)), 0.0), rgba(IRIS_GLOW, 95));
+                pen.painter.circle_filled(pen.p(c + vec2(0.0, 2.5 * k * h / (5.9 * k))), 1.9 * k * pen.s, rgba(IRIS_GLOW, 95));
                 if lid == 0.0 {
                     pen.dot(c + vec2(-1.6 * k, -2.0 * k * h / (5.9 * k)), 1.95 * k, Color32::WHITE);
                 }
@@ -813,7 +813,7 @@ fn cat(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
         let tip = vec2(cx + side * 16.5, -77.5);
         let base = vec2(cx + side * 9.5, -55.5);
         let ear = capsule_drop(tip, 4.2, base, 10.0);
-        pen.gradient(&ear, fur, fur_low);
+        pen.fill(&ear, fur);
         pen.outline(&ear, 2.5, line);
         let inner = capsule_drop(vec2(cx + side * 15.5, -74.0), 2.1, vec2(cx + side * 10.0, -57.5), 5.6);
         pen.fill(&inner, rgb(0xFFB0C0));
@@ -867,7 +867,7 @@ fn glass_of_water(pen: &Pen, p: &Pose, water: &Water) -> f32 {
     let mut glass = vec![vec2(27.5, -45.5), vec2(47.5, -45.5)];
     glass.extend(arc(vec2(42.0, -5.5), vec2(3.5, 3.5), 0.0, PI * 0.5));
     glass.extend(arc(vec2(33.0, -5.5), vec2(3.5, 3.5), PI * 0.5, PI));
-    pen.gradient(&glass, rgba(0xF2FBFF, 130), rgba(0xD4F0FF, 110));
+    pen.fill(&glass, rgba(0xEAF8FF, 115));
     let level = water_level(-4.5, -41.0, p);
     if p.fill > 0.0 {
         wavy_water(pen, &glass, level, water, rgba(0x82E3FF, 225), rgba(0x2894E4, 240), None, true);
@@ -909,7 +909,7 @@ fn dog(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     pen.fill(&ellipse(vec2(cx, -22.0), vec2(9.5, 11.5), 0.0), cream);
     for x in [cx - 6.5, cx + 6.5] {
         let leg = rounded_rect(vec2(x - 4.0, -24.0), vec2(x + 4.0, -4.0), 4.0);
-        pen.gradient(&leg, fur, fur_low);
+        pen.fill(&leg, mix(fur, fur_low, 0.45));
         pen.outline(&leg, 2.0, line);
         let paw = ellipse(vec2(x, -4.4), vec2(6.0, 3.8), 0.0);
         pen.fill(&paw, cream);
@@ -1034,7 +1034,7 @@ fn plant(pen: &Pen, p: &Pose) -> Anchors {
     pen.line(&[vec2(-17.8, -34.5), vec2(-15.0, -7.5)], 2.6, rgba(SHINE, 130));
     pen.outline(&pot, 2.5, edge);
     let rim = rounded_rect(vec2(-27.5, -46.0), vec2(27.5, -36.5), 4.5);
-    pen.gradient(&rim, rgb(0xFFF9F2), rgb(0xF5E0C9));
+    pen.fill(&rim, rgb(0xFFF6EC));
     pen.line(&[vec2(-22.5, -43.0), vec2(-10.0, -43.0)], 2.0, rgba(SHINE, 175));
     pen.outline(&rim, 2.5, edge);
     face(pen, Face { c: vec2(0.0, -17.0), gap: 9.0, k: 0.86, cat_mouth: false }, p);
@@ -1150,7 +1150,7 @@ fn fishbowl(pen: &Pen, p: &Pose, water: &Water, f: &Fish) -> Anchors {
         pen,
         -BOWL_R,
         BOWL_R,
-        96,
+        56,
         |x| (sand_top(x) < bowl_bottom(x)).then_some((sand_top(x), bowl_bottom(x))),
         |x, y| mix(mix(light, low, (y - sand_top(x)) / 10.0), side, 0.4 * smoothstep(14.0, 30.0, x.abs())),
     );
@@ -1279,14 +1279,14 @@ fn goldfish(pen: &Pen, f: &Fish, p: &Pose) {
     for (s, y) in [(0.72f32, 2.4f32), (0.92, 5.2), (0.98, 7.2), (0.76, 6.9), (0.38, 4.8), (0.0, 2.2)] {
         keys.push(bend(root - len * s, y));
     }
-    let tail_shape = m(&spline(&keys, 4));
+    let tail_shape = m(&spline(&keys, 3));
     fan(pen, tf(hub), &tail_shape, fin_root, fin_tip);
     pen.outline(&tail_shape, 1.2, fin_edge);
 
     // plump rounded dorsal and belly fins
     let ripple = 0.45 * trail;
     let dorsal = m(&capsule_drop(vec2(-3.2, -9.8 + ripple), 2.2, vec2(1.5, -5.2), 3.6));
-    pen.gradient(&dorsal, rgb(0xFFBE73), rgb(0xF68436));
+    pen.fill(&dorsal, rgb(0xFFA354));
     pen.outline(&dorsal, 1.2, fin_edge);
     let pelvic = m(&ellipse(vec2(-1.8, 6.6 + ripple * 0.4), vec2(3.2, 1.9), -0.35));
     pen.fill(&pelvic, rgb(0xFFA75B));
@@ -1359,13 +1359,13 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
         pen,
         -48.0,
         48.0,
-        120,
+        64,
         |x| Some((dune(x), beach_bottom(x))),
         |x, y| mix(sand, sand_low, (y + 16.0) / 16.0).gamma_multiply(smoothstep(48.0, 41.0, x.abs())),
     );
-    let crest: Vec<Vec2> = (0..=64)
+    let crest: Vec<Vec2> = (0..=40)
         .map(|i| {
-            let x = -47.5 + 95.0 * i as f32 / 64.0;
+            let x = -47.5 + 95.0 * i as f32 / 40.0;
             vec2(x, dune(x))
         })
         .collect();
@@ -1375,7 +1375,7 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
         pen,
         -48.0,
         48.0,
-        120,
+        64,
         |x| (dune(x) < level).then(|| (dune(x).max(level - 2.8), level)),
         |_, y| rgba(0xB98D52, ((1.0 - (level - y) / 2.8) * 115.0) as u8),
     );
@@ -1439,7 +1439,7 @@ fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f3
     let m = |vs: &[Vec2]| -> Vec<Vec2> { vs.iter().map(|&v| tf(v)).collect() };
     let grey = rgb(0x9BB0C2);
     let (back, flank) = (mix(rgb(0x76BCEF), grey, dry), mix(rgb(0x4A8BC8), grey, dry));
-    let (pale, pale_low) = (mix(rgb(0xF5FBFF), grey, dry * 0.5), mix(rgb(0xD2EBFA), grey, dry * 0.5));
+    let pale = mix(rgb(0xF5FBFF), grey, dry * 0.5);
     let line = rgb(0x275482);
     let wag = (p.time * 9.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 0.26;
     let swim = lift * (p.drift * 2.1).sin() * 0.14;
@@ -1466,13 +1466,13 @@ fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f3
     for tip in [vec2(-39.5, -21.5), vec2(-39.0, -3.5)] {
         let lobe = capsule_drop(pivot, 2.8, tip, 4.8);
         let pts: Vec<Vec2> = lobe.iter().map(|&v| tf(pivot + rotate(v - pivot, angle))).collect();
-        pen.gradient(&pts, back, flank);
+        pen.fill(&pts, mix(back, flank, 0.35));
         pen.outline(&pts, 2.2, line);
     }
 
     // cute little rounded dorsal fin
     let dorsal = m(&ellipse(vec2(-6.0, -25.8), vec2(5.2, 3.2), -0.45));
-    pen.gradient(&dorsal, back, flank);
+    pen.fill(&dorsal, back);
     pen.outline(&dorsal, 2.2, line);
 
     // chubby convex kawaii whale silhouette
@@ -1491,15 +1491,15 @@ fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f3
         vec2(24.5, -1.2),
         vec2(31.5, -5.0),
     ];
-    let local = spline(&shape, 8);
+    let local = spline(&shape, 4);
     let body = m(&local);
     pen.gradient(&body, back, flank);
 
     // creamy sky belly and gentle grooves
-    pen.gradient(&m(&clip(&local, -5.5, -0.10, true)), pale, pale_low);
+    pen.fill(&m(&clip(&local, -5.5, -0.10, true)), pale);
     for k in 0..4 {
         let kf = k as f32;
-        let groove: Vec<Vec2> = local[64..]
+        let groove: Vec<Vec2> = local[32..]
             .iter()
             .filter(|v| v.x > -2.0 + 2.5 * kf && v.x < 29.0 - 2.0 * kf)
             .map(|&v| v - vec2(0.0, 1.5 + 1.5 * kf))
@@ -1537,7 +1537,7 @@ fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f3
     let dir = vec2(-a.cos(), a.sin());
     let shoulder = vec2(9.0, -6.2);
     let flipper = m(&capsule_drop(shoulder, 2.8, shoulder + dir * 11.5, 4.0));
-    pen.gradient(&flipper, back, flank);
+    pen.fill(&flipper, mix(back, flank, 0.25));
     pen.outline(&flipper, 2.0, line);
 }
 
@@ -1573,7 +1573,7 @@ fn snail(pen: &Pen, at: Vec2, r: f32) {
 
 /// A rock bedded in the sand, with weed growing on its top.
 fn rock(pen: &Pen, at: Vec2, r: Vec2) {
-    pen.gradient(&clip(&ellipse(at, r, -0.1), at.y + r.y * 0.55, 0.0, false), rgb(0xA8A196), rgb(0x6F695F));
+    pen.fill(&clip(&ellipse(at, r, -0.1), at.y + r.y * 0.55, 0.0, false), rgb(0x928B80));
     for (dx, dy, k) in [(-0.4f32, -0.1f32, 0.16f32), (0.3, 0.2, 0.12), (0.5, -0.35, 0.1)] {
         pen.dot(at + vec2(dx * r.x, dy * r.y), k * r.y, rgba(0x4F4A43, 120));
     }
