@@ -638,7 +638,7 @@ struct Face {
 fn eye(pen: &Pen, c: Vec2, k: f32, eyes: Eyes, p: &Pose, side: f32) {
     match eyes {
         Eyes::Happy => pen.line(&arc(c + vec2(0.0, 2.2 * k), vec2(4.2 * k, 4.0 * k), PI * 1.1, PI * 1.9), 2.2 * k, INK),
-        Eyes::Shut => pen.line(&arc(c + vec2(0.0, -1.0 * k), vec2(4.1 * k, 3.0 * k), PI * 0.12, PI * 0.88), 2.1 * k, INK),
+        Eyes::Shut => pen.line(&arc(c + vec2(0.0, -k), vec2(4.1 * k, 3.0 * k), PI * 0.12, PI * 0.88), 2.1 * k, INK),
         Eyes::Open(lid) => {
             let c = c + p.look * 1.4 * k;
             let h = 5.9 * k * (1.0 - p.blink).max(0.1);
