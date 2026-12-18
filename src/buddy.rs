@@ -294,7 +294,7 @@ fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Col
     // the sea fades out at its sides instead of ending like a box
     let fade = |x: f32| if swell.is_some() { smoothstep(0.0, 9.0, (x - x0).min(x1 - x)) } else { 1.0 };
     let walls = horizontal_span(container, level);
-    let cols = 48;
+    let cols = 56;
     // (x, surface, top and bottom of the container) for each column
     let columns: Vec<Option<(f32, f32, f32, f32)>> = (0..=cols)
         .map(|j| {
@@ -303,19 +303,19 @@ fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Col
             let (y_top, y_bottom) = vertical_span(container, x)?;
             let mut wave = level + water.height(u);
             match (swell, walls) {
-                (Some(time), _) => wave += (x * 0.22 + time * 1.3).sin() * 0.9 + (x * 0.53 - time * 0.9).sin() * 0.4,
+                (Some(time), _) => wave += (x * 0.105 - time * 1.25).sin() * 1.35 + (x * 0.21 - time * 1.85 + 1.3).sin() * 0.45,
                 (None, Some((l, r))) => wave -= (-(x - l).min(r - x).max(0.0) / 1.4).exp(), // it creeps up the glass
                 _ => {}
             }
             Some((x, wave, y_top, y_bottom))
         })
         .collect();
-    let (mut body, mut glow) = (Mesh::default(), Mesh::default());
-    let mut lines: Vec<Vec<Pos2>> = vec![Vec::new()];
-    let mut joined = false;
-    for col in &columns {
+    let (mut body, mut glow, mut crest) = (Mesh::default(), Mesh::default(), Mesh::default());
+    let (mut joined, mut crest_joined) = (false, false);
+    for (j, col) in columns.iter().enumerate() {
         let Some((x, wave, y_top, y_bottom)) = *col else {
             joined = false;
+            crest_joined = false;
             continue;
         };
         let y = wave.clamp(y_top, y_bottom);
@@ -333,27 +333,27 @@ fn wavy_water(pen: &Pen, container: &[Vec2], level: f32, water: &Water, top: Col
             }
         }
         joined = true;
-        if wave > y_top && wave < y_bottom && k > 0.6 {
-            if let Some(line) = lines.last_mut() {
-                line.push(pen.p(vec2(x, wave)));
+        if wave > y_top + 0.15 && wave < y_bottom - 0.15 {
+            let slope = match (columns[j.saturating_sub(1)], columns[(j + 1).min(cols)]) {
+                (Some(a), Some(c)) if c.0 > a.0 => -(c.1 - a.1) / (c.0 - a.0),
+                _ => 0.0,
+            };
+            let alpha = (0.48 + 0.44 * smoothstep(-0.02, 0.32, slope)) * k;
+            let ci = crest.vertices.len() as u32;
+            crest.colored_vertex(pen.p(vec2(x, (wave - 0.55).max(y_top))), rgba(SHINE, (alpha * 225.0) as u8));
+            crest.colored_vertex(pen.p(vec2(x, (wave + 1.15).min(y_bottom))), rgba(SHINE, (alpha * 85.0) as u8));
+            if crest_joined {
+                crest.add_triangle(ci - 2, ci - 1, ci);
+                crest.add_triangle(ci - 1, ci + 1, ci);
             }
-        } else if lines.last().is_some_and(|l| !l.is_empty()) {
-            lines.push(Vec::new());
+            crest_joined = true;
+        } else {
+            crest_joined = false;
         }
     }
     pen.painter.add(Shape::mesh(body));
     pen.painter.add(Shape::mesh(glow));
-    for line in lines.into_iter().filter(|l| l.len() > 1) {
-        pen.painter.add(Shape::line(line, Stroke::new(1.5 * pen.s, rgba(SHINE, 165))));
-    }
-    // glints where the surface tilts towards the light, up on the left
-    for w in columns.windows(3) {
-        let (Some(a), Some(b), Some(c)) = (w[0], w[1], w[2]) else { continue };
-        let shine = (-(c.1 - a.1) / (c.0 - a.0) * 2.5).clamp(0.0, 1.0);
-        if shine > 0.15 && b.1 > b.2 && b.1 < b.3 {
-            pen.line(&[vec2(a.0, a.1), vec2(c.0, c.1)], 1.7, rgba(SHINE, (shine * 230.0) as u8));
-        }
-    }
+    pen.painter.add(Shape::mesh(crest));
     if droplets {
         for d in water.droplets() {
             let c = vec2(x0 + (x1 - x0) * d.u, level + d.y);
@@ -438,28 +438,39 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Air bubbles: rise while the water moves, rest otherwise.
-fn bubbles(pen: &Pen, spots: &[(f32, f32, f32)], level: f32, floor: f32, p: &Pose, water: &Water) {
-    let rising = water.moving() || p.sip > 0.0;
-    for (i, &(x, y, r)) in spots.iter().enumerate() {
-        let y = if rising {
-            let span = floor - level;
-            floor - ((floor - y) + p.drift * (6.0 + i as f32 * 2.0)) % span.max(1.0)
-        } else {
-            y
-        };
-        if y > level + r + 1.0 && y < floor - r {
-            let wobble = if rising { (p.drift * 5.0 + i as f32).sin() * 0.8 } else { 0.0 };
-            bubble(pen, vec2(x + wobble, y), r);
+/// Air bubbles: rise calmly with normalized vertical phase so changing the water level never jumps.
+fn bubbles(pen: &Pen, container: &[Vec2], spots: &[(f32, f32, f32)], level: f32, floor: f32, p: &Pose) {
+    let span = floor - level;
+    if span < 6.0 {
+        return;
+    }
+    for (i, &(ux, phase0, r)) in spots.iter().enumerate() {
+        let travel = (span - r * 2.0 - 2.0).max(0.0);
+        if travel <= 0.0 {
+            continue;
+        }
+        let speed = 0.13 + (i % 3) as f32 * 0.035;
+        let phase = (phase0 + p.drift * speed).rem_euclid(1.0);
+        let y = (floor - r - 1.0) - phase * travel;
+        let Some((left, right)) = horizontal_span(container, y) else { continue };
+        if right - left < r * 2.8 + 4.0 {
+            continue;
+        }
+        let wobble = (p.drift * 2.2 + i as f32 * 1.7).sin() * 1.1;
+        let x = (((left + right) * 0.5 + ux * (right - left) * 0.46) + wobble).clamp(left + r + 2.5, right - r - 2.5);
+        let fade = smoothstep(0.0, 0.14, phase) * (1.0 - smoothstep(0.84, 1.0, phase));
+        if fade > 0.02 {
+            bubble(pen, vec2(x, y), r, fade);
         }
     }
 }
 
-/// An air bubble: a faint disc with a bright rim.
-fn bubble(pen: &Pen, c: Vec2, r: f32) {
+/// An air bubble: a faint disc with a bright rim and tiny glossy glint.
+fn bubble(pen: &Pen, c: Vec2, r: f32, alpha: f32) {
     let shape = ellipse(c, vec2(r, r), 0.0);
-    pen.fill(&shape, rgba(SHINE, 65));
-    pen.outline(&shape, 0.3 + r * 0.12, rgba(SHINE, 175));
+    pen.fill(&shape, rgba(SHINE, (65.0 * alpha) as u8));
+    pen.outline(&shape, 0.3 + r * 0.12, rgba(SHINE, (175.0 * alpha) as u8));
+    pen.dot(c + vec2(-0.32 * r, -0.32 * r), r * 0.28, rgba(SHINE, (210.0 * alpha) as u8));
 }
 
 /// Where the shared extras go for each style. `pour` is where a drink lands; `dry` when that is
@@ -791,7 +802,7 @@ fn drop(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     let level = water_level(-4.0, -94.0, p);
     if p.fill > 0.0 {
         wavy_water(pen, &body, level, water, rgb(0x7CE4FF), rgb(0x1D8FE5), None, true);
-        bubbles(pen, &[(-15.0, -14.0, 2.2), (11.0, -22.0, 1.6), (17.0, -9.0, 2.5), (-4.0, -30.0, 1.4)], level, -3.5, p, water);
+        bubbles(pen, &body, &[(-0.46, 0.16, 2.2), (0.34, 0.44, 1.6), (0.50, 0.08, 2.4), (-0.14, 0.72, 1.45)], level, -3.5, p);
     }
     // glass: a soft inner rim, subtle bottom sheen and crisp harmonious outline
     pen.outline(&scale_about(&body, vec2(0.0, -42.0), 0.92), 1.8, rgba(SHINE, 130));
@@ -806,60 +817,95 @@ fn drop(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
 
 fn cat(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     let cx = -10.0;
-    let (fur, fur_low, line, cream) = (rgb(0xFFE2B5), rgb(0xF4AB60), rgb(0xA65E2E), rgb(0xFFF7EA));
+    let (fur, fur_low, line, cream, tabby) = (rgb(0xFFE2B5), rgb(0xF4AB60), rgb(0xA65E2E), rgb(0xFFF7EA), rgb(0xDC873E));
     let level = glass_of_water(pen, p, water);
-    // cute angled rounded cat ears behind the head
+    // smooth S-curved cat tail behind the body, wagging in joy
+    let done = p.mood == Mood::Done;
+    let joy = if done { 1.0 } else { (p.hop + p.wiggle + p.sip).min(1.0) };
+    let wag = ((if done { p.drift } else { p.time }) * 11.0).sin() * joy;
+    let (p0, p1, p2, p3) = (vec2(-19.5, -10.5), vec2(-37.0, -8.5), vec2(-42.5 + wag * 3.0, -25.5), vec2(-34.0 + wag * 4.5, -37.5 + wag.abs() * 1.2));
+    let tail: Vec<Vec2> = (0..=20)
+        .map(|i| {
+            let t = i as f32 / 20.0;
+            let u = 1.0 - t;
+            p0 * (u * u * u) + p1 * (3.0 * u * u * t) + p2 * (3.0 * u * t * t) + p3 * (t * t * t)
+        })
+        .collect();
+    pen.dot(p3, 4.4, line);
+    pen.line(&tail, 8.8, line);
+    pen.line(&tail, 5.0, fur_low);
+    for &idx in &[7usize, 11, 14] {
+        pen.line(&tail[idx..=idx + 1], 4.8, tabby);
+    }
+    pen.line(&tail[16..], 5.0, cream);
+    pen.dot(p3, 2.5, cream);
+    // cozy tucked hind haunches behind the sitting body
     for side in [-1.0f32, 1.0] {
-        let tip = vec2(cx + side * 21.5, -70.0);
-        let base = vec2(cx + side * 12.5, -51.0);
-        let ear = capsule_drop(tip, 3.2, base, 11.0);
-        pen.fill(&ear, fur);
-        pen.outline(&ear, 2.5, line);
-        let inner = capsule_drop(vec2(cx + side * 19.5, -66.5), 1.6, vec2(cx + side * 12.8, -53.5), 6.0);
+        let haunch = ellipse(vec2(cx + side * 14.0, -11.5), vec2(6.6, 7.6), side * 0.15);
+        pen.fill(&haunch, mix(fur, fur_low, 0.55));
+        pen.outline(&haunch, 2.2, line);
+        let hind = ellipse(vec2(cx + side * 16.5, -4.6), vec2(4.4, 2.8), 0.0);
+        pen.fill(&hind, cream);
+        pen.outline(&hind, 1.8, line);
+    }
+    // compact sitting body with fluffy cream chest
+    let body = drop_shape(vec2(cx, -33.5), 11.8, vec2(cx, -16.8), 15.8);
+    pen.gradient(&body, fur, fur_low);
+    pen.outline(&body, 2.5, line);
+    pen.fill(&ellipse(vec2(cx, -21.0), vec2(9.2, 11.2), 0.0), cream);
+    // front sitting legs and cream paws with kitty toe lines
+    for x in [cx - 6.2, cx + 6.2] {
+        let leg = rounded_rect(vec2(x - 3.8, -23.5), vec2(x + 3.8, -4.0), 3.8);
+        pen.fill(&leg, mix(fur, fur_low, 0.35));
+        pen.outline(&leg, 2.0, line);
+        let paw = ellipse(vec2(x, -4.4), vec2(5.8, 3.6), 0.0);
+        pen.fill(&paw, cream);
+        pen.outline(&paw, 2.0, line);
+        pen.line(&[vec2(x - 1.5, -2.0), vec2(x - 1.5, -4.0)], 1.0, rgba(0xA65E2E, 140));
+        pen.line(&[vec2(x + 1.5, -2.0), vec2(x + 1.5, -4.0)], 1.0, rgba(0xA65E2E, 140));
+    }
+    // pastel mint collar with shiny golden bell
+    let collar = arc(vec2(cx, -37.2), vec2(12.2, 6.4), PI * 0.12, PI * 0.88);
+    pen.line(&collar, 4.6, rgb(0x3D9E8A));
+    pen.line(&collar.iter().map(|&v| v - vec2(0.0, 0.5)).collect::<Vec<_>>(), 3.0, rgb(0x63D2B9));
+    let bell = vec2(cx, -29.2);
+    pen.fill(&ellipse(bell, vec2(2.8, 2.8), 0.0), rgb(0xFFD34E));
+    pen.outline(&ellipse(bell, vec2(2.8, 2.8), 0.0), 1.1, rgb(0xB57E1A));
+    pen.dot(bell + vec2(-0.8, -0.8), 0.75, rgba(SHINE, 215));
+    // cute angled rounded cat ears behind the chibi head
+    for side in [-1.0f32, 1.0] {
+        let tip = vec2(cx + side * 19.0, -78.5);
+        let base = vec2(cx + side * 11.0, -59.5);
+        let ear = capsule_drop(tip, 3.0, base, 9.8);
+        pen.gradient(&ear, fur, fur_low);
+        pen.outline(&ear, 2.4, line);
+        let inner = capsule_drop(vec2(cx + side * 17.4, -75.0), 1.4, vec2(cx + side * 11.5, -61.8), 5.4);
         pen.fill(&inner, rgb(0xFFB0C0));
     }
-    // plump chubby mochi kitty body
-    let body = ellipse(vec2(cx, -30.5), vec2(29.0, 27.5), 0.0);
-    pen.gradient(&body, fur, fur_low);
-    // soft top-left gloss on the head
-    pen.line(&arc(vec2(cx, -30.5), vec2(22.0, 21.0), PI * 1.18, PI * 1.42), 2.8, rgba(SHINE, 95));
-    // tabby forehead stripes and cheek ticks
-    for (dx, len) in [(-5.8f32, 4.5f32), (0.0, 6.0), (5.8, 4.5)] {
-        pen.line(&[vec2(cx + dx, -57.0), vec2(cx + dx * 0.85, -57.0 + len)], 2.4, rgb(0xDC873E));
+    // big round chibi kitty head with tabby markings
+    let head = ellipse(vec2(cx, -53.2), vec2(23.2, 18.8), 0.0);
+    pen.gradient(&head, fur, fur_low);
+    pen.line(&arc(vec2(cx, -53.2), vec2(17.5, 14.0), PI * 1.15, PI * 1.42), 2.6, rgba(SHINE, 95));
+    for (dx, len) in [(-5.2f32, 4.2f32), (0.0, 5.6), (5.2, 4.2)] {
+        pen.line(&[vec2(cx + dx, -71.5), vec2(cx + dx * 0.85, -71.5 + len)], 2.2, tabby);
     }
     for side in [-1.0f32, 1.0] {
-        for dy in [-2.5f32, 2.2] {
-            pen.line(&[vec2(cx + side * 26.5, -36.0 + dy), vec2(cx + side * 20.5, -35.2 + dy)], 2.0, rgba(0xDC873E, 190));
+        for dy in [-2.2f32, 1.8] {
+            pen.line(&[vec2(cx + side * 22.2, -52.5 + dy), vec2(cx + side * 17.2, -52.0 + dy)], 1.8, rgba(0xDC873E, 185));
         }
     }
-    pen.outline(&body, 2.5, line);
-    // cozy cream belly oval
-    pen.fill(&ellipse(vec2(cx, -18.5), vec2(18.5, 13.5), 0.0), cream);
-    // fluffy curled tail on the right with a cream tip
-    let wag = (p.time * 10.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 2.2;
-    let tail = [vec2(10.0, -3.8), vec2(21.0 + wag * 0.5, -6.0), vec2(22.5 + wag, -13.5), vec2(17.5 + wag * 0.6, -21.0)];
-    pen.line(&tail, 9.0, line);
-    pen.line(&tail, 5.0, fur_low);
-    pen.dot(tail[3], 2.5, cream);
-    // plump little paws tucked in front
-    for x in [cx - 10.5, cx + 10.5] {
-        let paw = ellipse(vec2(x, -4.6), vec2(7.0, 4.4), 0.0);
-        pen.fill(&paw, cream);
-        pen.outline(&paw, 2.1, line);
-        pen.line(&[vec2(x - 1.5, -2.0), vec2(x - 1.5, -4.2)], 1.0, rgba(0xA65E2E, 140));
-        pen.line(&[vec2(x + 1.5, -2.0), vec2(x + 1.5, -4.2)], 1.0, rgba(0xA65E2E, 140));
-    }
-    // warm, soft whiskers
+    pen.outline(&head, 2.5, line);
+    // soft cream muzzle, gently curved whiskers, kawaii face and pink nose
+    pen.fill(&ellipse(vec2(cx, -45.8), vec2(10.0, 6.2), 0.0), cream);
     for side in [-1.0f32, 1.0] {
-        for dy in [-1.8f32, 2.0] {
-            pen.line(&[vec2(cx + side * 14.5, -30.5 + dy * 0.6), vec2(cx + side * 25.0, -31.5 + dy * 1.5)], 1.4, rgba(0x8F5127, 175));
+        for (y0, y1, y2) in [(-49.2f32, -50.2f32, -50.5f32), (-46.5, -46.8, -45.8)] {
+            pen.line(&[vec2(cx + side * 12.0, y0), vec2(cx + side * 19.5, y1), vec2(cx + side * 26.0, y2)], 1.3, rgba(0x8F5127, 170));
         }
     }
-    face(pen, Face { c: vec2(cx, -38.0), gap: 11.2, k: 0.94, cat_mouth: true }, p);
-    // tiny rounded pink nose
-    pen.fill(&ellipse(vec2(cx, -33.3), vec2(2.4, 1.7), 0.0), rgb(0xF27D98));
-    pen.dot(vec2(cx - 0.7, -33.8), 0.55, rgba(SHINE, 200));
-    Anchors { sweat: vec2(15.0, -60.0), zzz: vec2(22.0, -64.0), top: -74.0, pour: vec2(37.5, level), dry: false }
+    face(pen, Face { c: vec2(cx, -54.2), gap: 10.2, k: 0.90, cat_mouth: true }, p);
+    pen.fill(&ellipse(vec2(cx, -49.8), vec2(2.4, 1.7), 0.0), rgb(0xF27D98));
+    pen.dot(vec2(cx - 0.7, -50.3), 0.55, rgba(SHINE, 200));
+    Anchors { sweat: vec2(15.0, -70.0), zzz: vec2(21.0, -76.0), top: -82.0, pour: vec2(37.5, level), dry: false }
 }
 
 /// The cozy rounded glass of water next to Michi and Guagua: the progress. Returns the water's level.
@@ -1233,7 +1279,7 @@ fn fishbowl(pen: &Pen, p: &Pose, water: &Water, f: &Fish) -> Anchors {
         let r = (0.8 + age * 0.12).min(1.6);
         let c = vec2(at.x + (age * 4.5).sin() * 0.9, at.y - BUBBLE_SPEED * age);
         if c.y > level + r + 0.6 {
-            bubble(pen, c, r);
+            bubble(pen, c, r, 1.0);
         }
     }
     goldfish(pen, f, p);
@@ -1353,7 +1399,7 @@ fn whale(pen: &Pen, p: &Pose, water: &Water) -> Anchors {
     let basin = rounded_rect(vec2(-48.5, -56.0), vec2(48.5, 0.0), 6.0);
     let (sea, deep) = (rgb(0x8BE0FA), rgb(0x2884CE));
     // the open sea behind the beach: the water in front is see-through, so the sand shows under it
-    wavy_water(pen, &basin, level, water, sea, deep, Some(p.drift), false);
+    wavy_water(pen, &basin, level, water, sea, deep, Some(p.drift + 2.2), false);
     let (sand, sand_low) = (rgb(0xFCE7B4), rgb(0xE2BA78));
     strips(
         pen,
@@ -1443,37 +1489,52 @@ fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f3
     let line = rgb(0x275482);
     let wag = (p.time * 9.0).sin() * (p.hop + p.wiggle + p.sip).min(1.0) * 0.26;
     let swim = lift * (p.drift * 2.1).sin() * 0.14;
+    let fin_a = 0.16 + 0.45 * lift + wag * 0.45;
 
-    // playful twin-arc water spout when floating happily or drinking
-    if (lift > 0.35 && matches!(p.mood, Mood::Happy | Mood::Done)) || p.sip > 0.0 {
-        let spout = vec2(16.5, -27.2);
-        let bounce = 1.0 + 0.12 * (p.drift * 3.5 + p.sip * TAU).sin();
-        for side in [-1.0f32, 1.0] {
-            let jet: Vec<Vec2> = (0..=8)
-                .map(|i| {
-                    let s = i as f32 / 8.0;
-                    spout + vec2(side * (1.2 + 7.5 * s), -(10.5 * s * (1.0 - 0.52 * s)) * bounce)
-                })
-                .collect();
-            pen.line(&m(&jet), 2.1, rgba(0x88E5FF, 210));
-            pen.dot(tf(jet[8] + vec2(side * 1.4, 1.4)), 1.35, rgb(0x88E5FF));
-        }
-    }
+    // far-side pectoral flipper peeking under the chest for 3D depth
+    let far_base = vec2(15.0, -3.4);
+    let far_dir = vec2(-(fin_a + 0.14).cos(), (fin_a + 0.14).sin());
+    let far_perp = vec2(-far_dir.y, far_dir.x);
+    let far_flipper = spline(
+        &[
+            far_base - far_perp * 1.6,
+            far_base + far_dir * 4.8 - far_perp * 2.4,
+            far_base + far_dir * 9.4 + far_perp * 0.4,
+            far_base + far_dir * 5.2 + far_perp * 2.1,
+            far_base + far_perp * 1.5,
+        ],
+        3,
+    );
+    fan(pen, tf(far_base + far_dir * 4.4), &m(&far_flipper), mix(back, flank, 0.5), flank);
+    pen.outline(&m(&far_flipper), 1.9, line);
 
-    // bouncy plush heart-shaped tail flukes
+    // sculpted sweeping tail flukes (using fan from each lobe's interior hub for clean concave curves)
     let pivot = vec2(-25.5, -12.0);
     let angle = swim + wag - (1.0 - lift) * 0.06;
-    for tip in [vec2(-39.5, -21.5), vec2(-39.0, -3.5)] {
-        let lobe = capsule_drop(pivot, 2.8, tip, 4.8);
-        let pts: Vec<Vec2> = lobe.iter().map(|&v| tf(pivot + rotate(v - pivot, angle))).collect();
-        pen.fill(&pts, mix(back, flank, 0.35));
-        pen.outline(&pts, 2.2, line);
-    }
+    let rot_fluke = |v: Vec2| tf(pivot + rotate(v - pivot, angle));
+    let upper_fluke = spline(
+        &[pivot + vec2(0.0, -1.6), vec2(-29.5, -14.8), vec2(-35.5, -20.5), vec2(-41.2, -23.0), vec2(-40.2, -19.2), vec2(-35.0, -14.6), vec2(-31.2, -12.2)],
+        3,
+    );
+    let upper_pts: Vec<Vec2> = upper_fluke.iter().map(|&v| rot_fluke(v)).collect();
+    fan(pen, rot_fluke(vec2(-34.2, -16.5)), &upper_pts, back, mix(back, flank, 0.45));
+    let upper_shine: Vec<Vec2> = [vec2(-29.5, -14.3), vec2(-34.8, -19.2), vec2(-39.6, -21.4)].into_iter().map(rot_fluke).collect();
+    pen.line(&upper_shine, 1.5, rgba(SHINE, 130));
+    pen.outline(&upper_pts, 2.1, line);
 
-    // cute little rounded dorsal fin
-    let dorsal = m(&ellipse(vec2(-6.0, -25.8), vec2(5.2, 3.2), -0.45));
-    pen.fill(&dorsal, back);
-    pen.outline(&dorsal, 2.2, line);
+    let lower_fluke =
+        spline(&[pivot + vec2(0.0, 1.4), vec2(-31.2, -11.8), vec2(-35.2, -8.5), vec2(-39.8, -3.8), vec2(-39.0, -1.2), vec2(-33.5, -4.6), vec2(-28.8, -9.2)], 3);
+    let lower_pts: Vec<Vec2> = lower_fluke.iter().map(|&v| rot_fluke(v)).collect();
+    fan(pen, rot_fluke(vec2(-33.8, -7.2)), &lower_pts, mix(back, flank, 0.25), flank);
+    let lower_crease: Vec<Vec2> = [vec2(-30.5, -10.8), vec2(-35.0, -7.8), vec2(-38.0, -3.5)].into_iter().map(rot_fluke).collect();
+    pen.line(&lower_crease, 1.1, rgba(0x275482, 85));
+    pen.outline(&lower_pts, 2.1, line);
+
+    // sculpted curved kawaii dorsal fin
+    let dorsal = spline(&[vec2(-11.5, -23.2), vec2(-11.8, -28.6), vec2(-10.2, -33.2), vec2(-6.5, -31.5), vec2(-2.2, -26.8), vec2(-6.8, -24.8)], 3);
+    fan(pen, tf(vec2(-8.2, -27.8)), &m(&dorsal), back, mix(back, flank, 0.4));
+    pen.line(&m(&[vec2(-10.8, -25.2), vec2(-10.6, -29.8), vec2(-9.2, -31.8)]), 1.4, rgba(SHINE, 140));
+    pen.outline(&m(&dorsal), 2.1, line);
 
     // chubby convex kawaii whale silhouette
     let shape = [
@@ -1532,13 +1593,26 @@ fn baby_whale(pen: &Pen, p: &Pose, tf: &dyn Fn(Vec2) -> Vec2, lift: f32, dry: f3
         }
     }
 
-    // cute plump rounded flipper: hanging in the water, resting on the sand
-    let a = 0.18 + 0.45 * lift + wag * 0.45;
-    let dir = vec2(-a.cos(), a.sin());
-    let shoulder = vec2(9.0, -6.2);
-    let flipper = m(&capsule_drop(shoulder, 2.8, shoulder + dir * 11.5, 4.0));
-    pen.fill(&flipper, mix(back, flank, 0.25));
-    pen.outline(&flipper, 2.0, line);
+    // sculpted near-side pectoral flipper: hanging in the water, resting on the sand
+    let dir = vec2(-fin_a.cos(), fin_a.sin());
+    let perp = vec2(-dir.y, dir.x);
+    let shoulder = vec2(9.2, -6.5);
+    pen.line(&m(&[shoulder - perp * 2.2, shoulder + perp * 2.5]), 1.6, rgba(0x275482, 65));
+    let flipper = spline(
+        &[
+            shoulder - perp * 2.2,
+            shoulder + dir * 5.2 - perp * 3.8,
+            shoulder + dir * 11.4 - perp * 2.0,
+            shoulder + dir * 12.6 + perp * 1.2,
+            shoulder + dir * 7.6 + perp * 3.2,
+            shoulder + perp * 2.2,
+        ],
+        3,
+    );
+    fan(pen, tf(shoulder + dir * 6.2), &m(&flipper), back, mix(back, flank, 0.35));
+    pen.line(&m(&[shoulder + dir * 3.2 + perp * 1.9, shoulder + dir * 7.8 + perp * 2.1, shoulder + dir * 10.6 + perp * 0.9]), 1.5, mix(back, pale, 0.45));
+    pen.line(&m(&[shoulder + dir * 3.0 - perp * 2.1, shoulder + dir * 8.4 - perp * 2.2]), 1.5, rgba(SHINE, 135));
+    pen.outline(&m(&flipper), 2.0, line);
 }
 
 /// A scallop shell, `k` times the usual size.

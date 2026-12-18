@@ -20,7 +20,12 @@ fn main() -> eframe::Result {
     let saved = app::Saved::load();
     let options = eframe::NativeOptions {
         viewport: app::viewport(saved.as_ref(), app::icon()),
+        #[cfg(not(target_os = "windows"))]
         renderer: eframe::Renderer::Glow,
+        #[cfg(target_os = "windows")]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(target_os = "windows")]
+        wgpu_options: windows_wgpu_options(),
         // KWin and other Wayland compositors don't let a window stay on top or pick its position;
         // under XWayland it can, so prefer X11 whenever it is available.
         #[cfg(target_os = "linux")]
@@ -41,4 +46,13 @@ fn main() -> eframe::Result {
     let result = eframe::run_native("sorbi", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, saved)))));
     drop(lock);
     result
+}
+
+#[cfg(target_os = "windows")]
+fn windows_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    setup.instance_descriptor.backend_options.dx12.presentation_system = eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    setup.power_preference = eframe::wgpu::PowerPreference::LowPower;
+    eframe::egui_wgpu::WgpuConfiguration { wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup), ..Default::default() }
 }

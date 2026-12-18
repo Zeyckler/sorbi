@@ -307,6 +307,8 @@ pub struct App {
     st: Status,
     started: Instant,
     window_ready: bool,
+    #[cfg(target_os = "windows")]
+    window_styled: bool,
     /// The state as last written to disk.
     stored: Option<Saved>,
     icon: Option<Arc<egui::IconData>>,
@@ -321,6 +323,9 @@ pub struct App {
     last_pos: Option<(Pos2, f64)>,
     last_vel: Vec2,
     last_t: f64,
+    #[cfg(target_os = "windows")]
+    drag_grab: Option<(i32, i32)>,
+    was_dragged: bool,
     last_notified: Option<Instant>,
     tray: Option<Tray>,
 }
@@ -371,6 +376,8 @@ impl App {
             st,
             started: Instant::now(),
             window_ready: false,
+            #[cfg(target_os = "windows")]
+            window_styled: false,
             stored: None,
             icon,
             tray,
@@ -381,6 +388,9 @@ impl App {
             last_pos: None,
             last_vel: Vec2::ZERO,
             last_t: 0.0,
+            #[cfg(target_os = "windows")]
+            drag_grab: None,
+            was_dragged: false,
             last_notified: None,
         }
     }
@@ -674,7 +684,7 @@ impl App {
     }
 
     /// Splashes and sloshing: drinks landing, hops landing, shakes, and the window being dragged.
-    fn stir(&mut self, ctx: &egui::Context, t: f64, fill: f32, mood: Mood) {
+    fn stir(&mut self, ctx: &egui::Context, t: f64, fill: f32, mood: Mood, live_pos: Option<Pos2>) {
         let crossed = |at: f64| self.last_t < at && t >= at;
         let fishbowl = self.fishbowl();
         let tank = buddy::fish_tank(fill);
@@ -695,21 +705,21 @@ impl App {
         if wet && crossed(self.anim.wiggle) {
             self.water.shove(1.2);
         }
-        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+        if let Some(pos) = live_pos.or_else(|| ctx.input(|i| i.viewport().outer_rect.map(|r| r.min))) {
             if let Some((p0, t0)) = self.last_pos
                 && t - t0 < 0.25
             {
-                let v = (r.min - p0) / ((t - t0).max(1.0 / 120.0) as f32);
+                let v = (pos - p0) / ((t - t0).max(1.0 / 120.0) as f32);
                 let a = (v - self.last_vel) / ((t - t0).max(1.0 / 120.0) as f32);
                 // the water lags behind the glass: it piles up against the way the window speeds up
                 if wet {
-                    self.water.shove((-a.x * 0.00008).clamp(-1.0, 1.0));
+                    self.water.shove((-a.x * 0.00010).clamp(-1.0, 1.0));
                 }
                 self.last_vel = v;
             } else {
                 self.last_vel = Vec2::ZERO;
             }
-            self.last_pos = Some((r.min, t));
+            self.last_pos = Some((pos, t));
         }
         if wet {
             self.water.step((t - self.last_t) as f32);
@@ -743,8 +753,12 @@ impl App {
     }
 
     fn settings(&mut self, ctx: &egui::Context, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64) {
-        let builder =
-            egui::ViewportBuilder::default().with_title("Sorbi").with_app_id("sorbi").with_inner_size([500.0, 720.0]).with_min_inner_size([420.0, 420.0]);
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Sorbi")
+            .with_app_id("sorbi")
+            .with_inner_size([500.0, 720.0])
+            .with_min_inner_size([420.0, 420.0])
+            .with_transparent(false);
         let builder = match &self.icon {
             Some(icon) => builder.with_icon(icon.clone()),
             None => builder,
@@ -1132,6 +1146,10 @@ impl eframe::App for App {
     /// Reminders live here: unlike `ui`, eframe keeps calling this while the window is hidden.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let t = ctx.input(|i| i.time);
+        #[cfg(target_os = "windows")]
+        if !self.window_styled && make_desktop_pet(frame).is_some() {
+            self.window_styled = true;
+        }
         if !self.window_ready {
             // eframe shows the window only after its first frame and X11 window managers ignore
             // requests made before that, so set the window up again once it is on screen.
@@ -1229,14 +1247,37 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let t = ctx.input(|i| i.time);
         let now = Local::now().naive_local();
         let st = self.st;
         self.apply_zoom(&ctx);
+        #[cfg(target_os = "windows")]
+        let live_pos = if let Some((gx, gy)) = self.drag_grab {
+            if self.hidden || !ctx.input(|i| i.pointer.primary_down()) {
+                self.drag_grab = None;
+                None
+            } else if let (Some((cx, cy)), Some(w)) = (cursor_screen_pos(), frame.winit_window()) {
+                let target = winit::dpi::PhysicalPosition::new(cx - gx, cy - gy);
+                w.set_outer_position(target);
+                let scale = w.scale_factor() as f32;
+                let pos = pos2(target.x as f32 / scale, target.y as f32 / scale);
+                self.saved.pos = Some([pos.x.round(), pos.y.round()]);
+                Some(pos)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "windows"))]
+        let live_pos = {
+            let _ = frame;
+            None
+        };
         let fill = ctx.animate_value_with_time(Id::unique("fill"), st.drunk as f32 / st.goal as f32, 0.9);
-        self.stir(&ctx, t, fill, st.mood);
+        self.stir(&ctx, t, fill, st.mood, live_pos);
 
         let zoom = self.zoom;
         let area = ui.max_rect();
@@ -1250,10 +1291,28 @@ impl eframe::App for App {
         });
         if !self.hidden {
             if resp.drag_started_by(egui::PointerButton::Primary) {
+                self.was_dragged = true;
+                #[cfg(target_os = "windows")]
+                {
+                    let grab = (|| {
+                        let (cx, cy) = cursor_screen_pos()?;
+                        let pos = frame.winit_window()?.outer_position().ok()?;
+                        Some((cx - pos.x, cy - pos.y))
+                    })();
+                    if let Some(grab) = grab {
+                        self.drag_grab = Some(grab);
+                    } else {
+                        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
-            if resp.clicked() {
+            if resp.clicked() && !self.was_dragged {
                 self.drink(self.saved.glass_ml, t);
+            }
+            if !ctx.input(|i| i.pointer.primary_down()) && !resp.clicked() {
+                self.was_dragged = false;
             }
         }
         let hovered = resp.hovered() && !self.hidden;
@@ -1315,6 +1374,10 @@ impl eframe::App for App {
         }
         if self.settings_open || !(self.hidden && t >= self.vanish_at + VANISH) {
             self.anim.schedule(&ctx, t, self.welcome_until);
+            #[cfg(target_os = "windows")]
+            if self.drag_grab.is_some() {
+                ctx.request_repaint_after(frame);
+            }
             if self.water.moving() {
                 ctx.request_repaint_after(frame);
             }
@@ -1378,6 +1441,31 @@ fn make_desktop_pet(frame: &eframe::Frame) -> Option<()> {
     send(state, [1, atom("_KDE_NET_WM_STATE_SKIP_SWITCHER")?, atom("_NET_WM_STATE_STICKY")?, 1, 0])?;
     send(atom("_NET_WM_DESKTOP")?, [0xFFFF_FFFF, 1, 0, 0, 0])?;
     conn.flush().ok()
+}
+
+/// Turns off the drop shadow and 1 px frame border that egui-winit turns on for undecorated Windows windows.
+#[cfg(target_os = "windows")]
+fn make_desktop_pet(frame: &eframe::Frame) -> Option<()> {
+    use winit::platform::windows::WindowExtWindows as _;
+    let w = frame.winit_window()?;
+    w.set_undecorated_shadow(false);
+    w.set_border_color(None);
+    Some(())
+}
+
+/// Current cursor position in physical screen coordinates, so dragging keeps the render loop live.
+#[cfg(target_os = "windows")]
+fn cursor_screen_pos() -> Option<(i32, i32)> {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    unsafe extern "system" {
+        fn GetCursorPos(pt: *mut Point) -> i32;
+    }
+    let mut pt = Point { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut pt) } != 0).then_some((pt.x, pt.y))
 }
 
 fn settings_id() -> ViewportId {

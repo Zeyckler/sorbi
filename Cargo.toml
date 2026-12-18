@@ -12,7 +12,7 @@ categories = ["gui"]
 
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std", "serde"] }
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit", "default_fonts", "links", "wayland", "x11"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "links", "wayland", "x11"] }
 # Already built by eframe (PNG only): reads the pictures of buddy packs.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 notify-rust = "4.19.0"
@@ -33,6 +33,17 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io", "
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already built by eframe; only needed to hide the Dock icon.
+winit = { version = "0.30.13", default-features = false }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Hardware OpenGL on Windows (AMD/NVIDIA/Intel DXGI-layered WGL) cannot composite per-pixel alpha;
+# DirectX 12 with DirectComposition (DxgiFromVisual) gives native transparent windows on all GPUs.
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30.0", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
+# Already built by eframe; used to turn off the undecorated shadow and border on the buddy window.
 winit = { version = "0.30.13", default-features = false }
 
 # Linux packages, built by the release workflow (cargo deb, cargo generate-rpm).
