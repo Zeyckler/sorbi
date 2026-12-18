@@ -41,30 +41,20 @@ apps:
       - home
 
 parts:
-  rust-deps:
+  sorbi:
     plugin: nil
+    source: .
     build-packages:
       - ca-certificates
       - curl
       - build-essential
-    override-build: |
-      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
-      install -d "$CRAFT_PART_INSTALL/bin"
-      ln -sf "$HOME/.cargo/bin/rustup" "$CRAFT_PART_INSTALL/bin/rustup"
-      ln -sf "$HOME/.cargo/bin/cargo" "$CRAFT_PART_INSTALL/bin/cargo"
-      ln -sf "$HOME/.cargo/bin/rustc" "$CRAFT_PART_INSTALL/bin/rustc"
-    prime:
-      - -*
-
-  sorbi:
-    plugin: rust
-    source: .
-    after: [rust-deps]
     override-pull: |
       craftctl default
       craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
     override-build: |
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
       export PATH="$HOME/.cargo/bin:$PATH"
-      craftctl default
+      cargo build --release --locked
+      install -Dm755 target/release/sorbi "$CRAFT_PART_INSTALL/bin/sorbi"
       install -Dm644 assets/sorbi.desktop "$CRAFT_PART_INSTALL/usr/share/applications/sorbi.desktop"
       sed -i 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.svg|' "$CRAFT_PART_INSTALL/usr/share/applications/sorbi.desktop"
