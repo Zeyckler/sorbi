@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Notes for AI coding agents (and people) working on Sorbi: a small always-on-top
-desktop buddy that reminds you to drink water. Rust, eframe/egui with the glow renderer.
+desktop buddy that reminds you to drink water. Rust, eframe/egui (`glow` on Linux/macOS, `wgpu` DX12 + DirectComposition on Windows).
 The interface supports 11 languages (Spanish is the key); code, comments and commit messages are in English.
 
 ## Commands
@@ -85,7 +85,7 @@ The interface supports 11 languages (Spanish is the key); code, comments and com
   showing because eframe shows the window late. The tray uses `tray-icon` with its `ksni`
   backend (StatusNotifierItem over D-Bus, no GTK). On macOS it is an accessory app (no Dock
   icon). Light or dark follows the system: eframe asks it on Windows and macOS, and on Linux
-  `theme::follow_desktop` asks the XDG desktop portal (winit cannot on X11). Most platform crates are already built by eframe: keep new dependencies rare.
+  `theme::follow_desktop` asks the XDG desktop portal (winit cannot on X11). Most platform crates are already built by eframe: keep new dependencies rare. On Windows the app uses `wgpu` (DirectX 12 + DirectComposition `DxgiFromVisual`) so per-pixel alpha transparency works on hardware GPU drivers (AMD/NVIDIA/Intel); when committing from Windows (`core.filemode=true`), always run explicit `git add <file>` (never `git add -A`) so the `100755` bit on scripts under `packaging/` stays intact.
 - **Packs are untrusted.** They come from anywhere: keep the checks in `pack.rs` (plain PNG
   names inside the pack folder, size and count limits, no symlinks) and never run anything a pack
   brings. If the format changes, keep old packs loading and update the guide.
