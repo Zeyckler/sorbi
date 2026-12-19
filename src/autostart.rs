@@ -250,9 +250,7 @@ mod platform {
     }
 
     fn set_flatpak(enable: bool) -> Result<(), String> {
-        let bus = Builder::session()
-            .and_then(|b| b.method_timeout(Duration::from_millis(500)).build())
-            .map_err(|e| e.to_string())?;
+        let bus = Builder::session().and_then(|b| b.method_timeout(Duration::from_millis(500)).build()).map_err(|e| e.to_string())?;
         let portal = Proxy::new(&bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Background")
             .map_err(|e| e.to_string())?;
         let options = HashMap::from([("autostart", Value::Bool(enable)), ("background", Value::Bool(enable))]);
