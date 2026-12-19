@@ -5,9 +5,28 @@ use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontF
 use eframe::epaint::text::{FontTweak, VariationCoords};
 use std::sync::Arc;
 
-/// Text on the white speech bubbles, readable over any wallpaper.
-pub const INK: Color32 = Color32::from_rgb(0x15, 0x33, 0x47);
-pub const WATER: Color32 = Color32::from_rgb(0x1E, 0x96, 0xD8);
+/// Text on the light speech bubbles.
+const INK: Color32 = Color32::from_rgb(0x15, 0x33, 0x47);
+const WATER: Color32 = Color32::from_rgb(0x1E, 0x96, 0xD8);
+
+const fn rgb(x: u32) -> Color32 {
+    Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8)
+}
+
+/// Colors for the floating speech bubble and progress pill (`(fill, border, ink)`).
+pub fn bubble_colors(dark: bool) -> (Color32, Option<Color32>, Color32) {
+    if dark { (rgb(0x090C0F), Some(rgb(0x536975)), rgb(0xEEF5F8)) } else { (Color32::WHITE, None, INK) }
+}
+
+/// Track and fill colors for the floating hover progress bar.
+pub fn pill_bar(dark: bool) -> (Color32, Color32) {
+    if dark { (rgb(0x1D2930), rgb(0x4CC3F7)) } else { (rgb(0xDDECF3), WATER) }
+}
+
+/// Background and ink colors for the "+250 ml" pop badge.
+pub fn pop_colors(dark: bool) -> (Color32, Color32) {
+    if dark { (rgb(0x4CC3F7), rgb(0x02121A)) } else { (rgb(0x086FA4), Color32::WHITE) }
+}
 
 pub fn heavy() -> FontFamily {
     FontFamily::Name("heavy".into())
@@ -124,28 +143,56 @@ pub fn install(ctx: &egui::Context, lang: Lang) {
 }
 
 fn visuals(dark: bool) -> Visuals {
-    let c = |x: u32| Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8);
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
-    // (page, raised surface, sunken surface, text, hairline, accent, text on accent)
-    let (page, raised, sunken, ink, line, accent, on_accent) = if dark {
-        (c(0x0F1D24), c(0x173039), c(0x0A161B), c(0xE2F2F6), c(0x2A4752), c(0x45BDF0), c(0x05202E))
+    // (page, raised surface, sunken surface, text, weak text, hairline, divider, accent, text on accent, warn, error)
+    let (page, raised, sunken, ink, weak, line, divider, accent, on_accent, warn, error) = if dark {
+        // Pure OLED black page with deep surfaces and WCAG AA/AAA contrast ratios.
+        (
+            Color32::BLACK,
+            rgb(0x11161A),
+            rgb(0x0A0E11),
+            rgb(0xEEF5F8),
+            rgb(0x9CB2BE),
+            rgb(0x536975),
+            rgb(0x26333B),
+            rgb(0x4CC3F7),
+            rgb(0x02121A),
+            rgb(0xF5B942),
+            rgb(0xFF7B72),
+        )
     } else {
-        (c(0xF1F8FA), c(0xFFFFFF), c(0xE2EEF2), c(0x14323E), c(0xCFE2E8), c(0x0A7BB5), Color32::WHITE)
+        (
+            rgb(0xF1F8FA),
+            Color32::WHITE,
+            rgb(0xE2EEF2),
+            rgb(0x14323E),
+            rgb(0x475E6A),
+            rgb(0x6D8895),
+            rgb(0xCFE2E8),
+            rgb(0x086FA4),
+            Color32::WHITE,
+            rgb(0x9A4D00),
+            rgb(0xB81D24),
+        )
     };
     v.panel_fill = page;
     v.window_fill = raised;
     v.faint_bg_color = raised;
     v.extreme_bg_color = sunken;
+    v.weak_text_color = Some(weak);
+    v.warn_fg_color = warn;
+    v.error_fg_color = error;
     v.hyperlink_color = accent;
     v.selection.bg_fill = accent;
     v.selection.stroke = Stroke::new(1.0, on_accent);
     v.slider_trailing_fill = true;
     v.window_corner_radius = CornerRadius::same(14);
+    v.window_stroke = Stroke::new(1.0, line);
     v.menu_corner_radius = CornerRadius::same(10);
-    v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(70) };
+    v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 150 } else { 70 }) };
     let widgets = &mut v.widgets;
     for (w, stroke) in [
-        (&mut widgets.noninteractive, line),
+        (&mut widgets.noninteractive, divider),
         (&mut widgets.inactive, line),
         (&mut widgets.hovered, accent),
         (&mut widgets.active, accent),
@@ -159,9 +206,9 @@ fn visuals(dark: bool) -> Visuals {
     }
     widgets.noninteractive.bg_fill = page;
     // a clear tint under the pointer, so menus and buttons show what you are about to pick
-    widgets.hovered.weak_bg_fill = raised.lerp_to_gamma(accent, if dark { 0.24 } else { 0.16 });
+    widgets.hovered.weak_bg_fill = raised.lerp_to_gamma(accent, if dark { 0.20 } else { 0.16 });
     widgets.hovered.bg_fill = sunken.lerp_to_gamma(accent, 0.14);
-    widgets.active.weak_bg_fill = raised.lerp_to_gamma(accent, 0.28);
+    widgets.active.weak_bg_fill = raised.lerp_to_gamma(accent, if dark { 0.26 } else { 0.28 });
     widgets.active.bg_fill = sunken.lerp_to_gamma(accent, 0.24);
     widgets.open.weak_bg_fill = raised.lerp_to_gamma(accent, 0.12);
     v
@@ -201,5 +248,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn relative_luminance(c: Color32) -> f32 {
+        let lin = |u: u8| {
+            let s = u as f32 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        let (la, lb) = (relative_luminance(a), relative_luminance(b));
+        let (hi, lo) = (la.max(lb), la.min(lb));
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn wcag_contrast_ratios_pass_aa() {
+        for dark in [true, false] {
+            let v = visuals(dark);
+            let ink = v.widgets.inactive.fg_stroke.color;
+            let weak = v.weak_text_color();
+            let accent = v.selection.bg_fill;
+            let on_accent = v.selection.stroke.color;
+            let border = v.widgets.inactive.bg_stroke.color;
+            let surfaces = [v.panel_fill, v.window_fill, v.extreme_bg_color];
+
+            for bg in surfaces {
+                assert!(contrast_ratio(ink, bg) >= 7.0, "dark={dark} primary text contrast too low");
+                assert!(contrast_ratio(weak, bg) >= 4.5, "dark={dark} weak text contrast too low");
+            }
+            assert!(contrast_ratio(ink, v.widgets.hovered.weak_bg_fill) >= 7.0);
+            assert!(contrast_ratio(ink, v.widgets.active.weak_bg_fill) >= 7.0);
+            for bg in [v.panel_fill, v.window_fill] {
+                assert!(contrast_ratio(accent, bg) >= 4.5, "dark={dark} accent contrast too low");
+                assert!(contrast_ratio(v.warn_fg_color, bg) >= 4.5, "dark={dark} warn contrast too low");
+                assert!(contrast_ratio(v.error_fg_color, bg) >= 4.5, "dark={dark} error contrast too low");
+                assert!(contrast_ratio(border, bg) >= 3.0, "dark={dark} border contrast too low");
+            }
+            assert!(contrast_ratio(on_accent, accent) >= 4.5, "dark={dark} on_accent contrast too low");
+
+            let (b_fill, b_border, b_ink) = bubble_colors(dark);
+            assert!(contrast_ratio(b_ink, b_fill) >= 7.0, "dark={dark} bubble text contrast too low");
+            if let Some(stroke) = b_border {
+                assert!(contrast_ratio(stroke, b_fill) >= 3.0, "dark={dark} bubble border contrast too low");
+            }
+            let (p_fill, p_ink) = pop_colors(dark);
+            assert!(contrast_ratio(p_ink, p_fill) >= 4.5, "dark={dark} pop badge contrast too low");
+        }
+        let oled = visuals(true);
+        assert_eq!(oled.panel_fill, Color32::BLACK);
+        assert!(relative_luminance(oled.window_fill) < 0.015);
     }
 }

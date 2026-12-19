@@ -1335,18 +1335,19 @@ impl eframe::App for App {
             let mut painter = ui.painter().clone();
             painter.set_opacity(alpha);
             let top = buddy::paint(&painter, rect, self.look(), &pose, &self.water, &self.fish);
+            let dark = ui.visuals().dark_mode;
             if !self.hidden && scale == 1.0 {
                 if hovered {
-                    progress_pill(&painter, area, top, &st, zoom);
+                    progress_pill(&painter, area, top, &st, zoom, dark);
                 } else if let Some((text, since)) = self.bubble_text(&st, t) {
-                    speech_bubble(&painter, area, top, text, ((t - since) / BUBBLE) as f32, zoom);
+                    speech_bubble(&painter, area, top, text, ((t - since) / BUBBLE) as f32, zoom, dark);
                 }
             }
             if let Some((text, since)) = &self.anim.pop {
                 let k = ((t - since) / POP) as f32;
                 if k < 1.0 {
                     let at = pos2(full.center().x + 30.0 * zoom, top.max(full.top()) + (26.0 - 24.0 * ease_out(k)) * zoom);
-                    pop_label(&painter, at, text, 1.0 - k * k, zoom);
+                    pop_label(&painter, at, text, 1.0 - k * k, zoom, dark);
                 }
             }
         }
@@ -1645,25 +1646,35 @@ fn ease_out_back(k: f32) -> f32 {
     1.0 + k * k * (2.7 * k + 1.7)
 }
 
-fn card(painter: &Painter, rect: Rect) {
-    let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(55) };
+fn card(painter: &Painter, rect: Rect, dark: bool) {
+    let (fill, border, _) = theme::bubble_colors(dark);
+    let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 120 } else { 55 }) };
     painter.add(shadow.as_shape(rect, CornerRadius::same(12)));
-    painter.rect_filled(rect, CornerRadius::same(12), Color32::WHITE);
+    painter.rect_filled(rect, CornerRadius::same(12), fill);
+    if let Some(stroke) = border {
+        painter.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, stroke), StrokeKind::Inside);
+    }
 }
 
 /// A speech bubble pointing at the buddy's head (`top`), as low as it fits above it.
-fn speech_bubble(painter: &Painter, area: Rect, top: f32, text: &str, k: f32, zoom: f32) {
-    let galley = painter.layout(text.to_owned(), FontId::new(14.0 * zoom, theme::heavy()), theme::INK, area.width() - 40.0 * zoom);
+fn speech_bubble(painter: &Painter, area: Rect, top: f32, text: &str, k: f32, zoom: f32, dark: bool) {
+    let (fill, border, ink) = theme::bubble_colors(dark);
+    let galley = painter.layout(text.to_owned(), FontId::new(14.0 * zoom, theme::heavy()), ink, area.width() - 40.0 * zoom);
     let size = galley.size() + vec2(20.0, 12.0) * zoom;
     let scale = ease_out_back(k);
     let y = (top - 12.0 * zoom - size.y / 2.0).max(area.top() + 6.0 * zoom + size.y / 2.0);
     let rect = Rect::from_center_size(pos2(area.center().x, y), size * scale.max(0.05));
-    card(painter, rect);
+    card(painter, rect, dark);
     let x = rect.center().x;
-    let tail = vec![pos2(x - 7.0 * zoom, rect.bottom() - 1.0), pos2(x + 7.0 * zoom, rect.bottom() - 1.0), pos2(x + zoom, rect.bottom() + 8.0 * zoom * scale)];
-    painter.add(egui::Shape::convex_polygon(tail, Color32::WHITE, Stroke::NONE));
+    let y_bot = rect.bottom() - 1.0;
+    let (l, r, tip) = (pos2(x - 7.0 * zoom, y_bot), pos2(x + 7.0 * zoom, y_bot), pos2(x + zoom, rect.bottom() + 8.0 * zoom * scale));
+    painter.add(egui::Shape::convex_polygon(vec![l, r, tip], fill, Stroke::NONE));
+    if let Some(stroke) = border {
+        painter.line_segment([l, tip], Stroke::new(1.0, stroke));
+        painter.line_segment([tip, r], Stroke::new(1.0, stroke));
+    }
     if scale > 0.75 {
-        painter.galley(rect.center() - galley.size() / 2.0, galley, theme::INK);
+        painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
     }
 }
 
@@ -1708,25 +1719,28 @@ fn theme_switch(ui: &mut egui::Ui) -> egui::Response {
 }
 
 /// How much you've drunk, just above the buddy's head (`top`), however tall it is.
-fn progress_pill(painter: &Painter, area: Rect, top: f32, st: &Status, zoom: f32) {
+fn progress_pill(painter: &Painter, area: Rect, top: f32, st: &Status, zoom: f32, dark: bool) {
+    let (_, _, ink) = theme::bubble_colors(dark);
+    let (track, bar_fill) = theme::pill_bar(dark);
     let center = pos2(area.center().x, (top - 26.0 * zoom).max(area.top() + 24.0 * zoom));
     let rect = Rect::from_center_size(center, vec2(150.0, 44.0) * zoom);
-    card(painter, rect);
+    card(painter, rect, dark);
     let text = format!("{} / {} ml", st.drunk, st.goal);
-    painter.text(rect.center() - vec2(0.0, 7.0) * zoom, Align2::CENTER_CENTER, text, FontId::new(14.0 * zoom, theme::heavy()), theme::INK);
+    painter.text(rect.center() - vec2(0.0, 7.0) * zoom, Align2::CENTER_CENTER, text, FontId::new(14.0 * zoom, theme::heavy()), ink);
     let bar = Rect::from_center_size(rect.center() + vec2(0.0, 11.0) * zoom, vec2(118.0, 6.0) * zoom);
-    painter.rect_filled(bar, CornerRadius::same(3), Color32::from_rgb(0xDD, 0xEC, 0xF3));
+    painter.rect_filled(bar, CornerRadius::same(3), track);
     let frac = (st.drunk as f32 / st.goal as f32).clamp(0.0, 1.0);
     if frac > 0.0 {
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), CornerRadius::same(3), theme::WATER);
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), CornerRadius::same(3), bar_fill);
     }
 }
 
-fn pop_label(painter: &Painter, center: Pos2, text: &str, alpha: f32, zoom: f32) {
-    let galley = painter.layout_no_wrap(text.to_owned(), FontId::new(13.0 * zoom, theme::heavy()), Color32::WHITE.gamma_multiply(alpha));
+fn pop_label(painter: &Painter, center: Pos2, text: &str, alpha: f32, zoom: f32, dark: bool) {
+    let (fill, ink) = theme::pop_colors(dark);
+    let galley = painter.layout_no_wrap(text.to_owned(), FontId::new(13.0 * zoom, theme::heavy()), ink.gamma_multiply(alpha));
     let rect = Rect::from_center_size(center, galley.size() + vec2(14.0, 6.0) * zoom);
-    painter.rect_filled(rect, CornerRadius::same(10), theme::WATER.gamma_multiply(alpha));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    painter.rect_filled(rect, CornerRadius::same(10), fill.gamma_multiply(alpha));
+    painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
 }
 
 // ---------------------------------------------------------------- settings widgets
