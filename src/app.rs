@@ -1363,7 +1363,11 @@ impl eframe::App for App {
         let units = self.units();
         let resp = ui.interact(full.shrink(12.0 * zoom), Id::unique("buddy"), sense);
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, trf("{name}: beber {amount}", &[("name", &self.look().name()), ("amount", &units.small(self.saved.glass_ml))]))
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                trf("{name}: beber {amount}", &[("name", &self.look().name()), ("amount", &units.small(self.saved.glass_ml))]),
+            )
         });
         if !self.hidden {
             if resp.drag_started_by(egui::PointerButton::Primary) {
