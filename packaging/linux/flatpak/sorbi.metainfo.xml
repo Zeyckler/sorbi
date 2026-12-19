@@ -75,6 +75,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.1" date="2026-12-19">
+      <description>
+        <p>Native transparent buddy window on Windows (DirectX 12 with DirectComposition), real-time water physics while dragging, and redesigned Michi, Varadita and Sorbi visuals.</p>
+        <p xml:lang="es">Ventana transparente nativa en Windows (DirectX 12 con DirectComposition), físicas del agua en tiempo real al arrastrar la mascota y rediseño visual de Michi, Varadita y Sorbi.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-17">
       <description>
         <p>First release.</p>
