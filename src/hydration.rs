@@ -1,6 +1,6 @@
 //! What to drink and when: daily goal, schedule share and pace. Pure logic, no UI.
 
-use crate::i18n::{tr, trf};
+use crate::i18n::{self, Units, tr, trf};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ pub fn daily_goal_ml(p: &Profile) -> u32 {
 }
 
 /// One sentence telling where the daily goal comes from.
-pub fn explain(p: &Profile) -> String {
+pub fn explain(p: &Profile, units: Units) -> String {
     let sex = match p.sex {
         Some(Sex::Female) => tr(", ajustado ×0,9 por ser mujer"),
         Some(Sex::Male) => "",
@@ -78,22 +78,33 @@ pub fn explain(p: &Profile) -> String {
         Some(kg) => {
             let drink = kg * ml_per_kg(p.age) * sex_factor(p.sex) * FROM_DRINKS;
             let limit = if drink < 1200.0 {
-                tr(" Lo subo a 1,2 L, el mínimo que uso.")
+                trf(" Lo subo a {min}, el mínimo que uso.", &[("min", &units.total(1200))])
             } else if drink > 4500.0 {
-                tr(" Lo dejo en 4,5 L, el máximo que uso.")
+                trf(" Lo dejo en {max}, el máximo que uso.", &[("max", &units.total(4500))])
             } else {
-                ""
+                String::new()
+            };
+            let weight = match units {
+                Units::Metric => format!("{kg:.0} kg"),
+                Units::Imperial => format!("{:.0} lb", i18n::kg_to_lb(kg)),
+            };
+            let rate = match units {
+                Units::Metric => format!("{:.0} ml/kg", ml_per_kg(p.age)),
+                Units::Imperial => {
+                    let oz_per_lb = format!("{:.2}", ml_per_kg(p.age) / i18n::ML_PER_FL_OZ / i18n::LB_PER_KG).replace('.', i18n::current().decimal());
+                    format!("{oz_per_lb} fl oz/lb")
+                }
             };
             trf(
-                "{kg} kg × {perkg} ml por kg{age}{sex}, menos el 20 % que ya te da la comida.{limit} Las cuentas por kilo son orientativas.",
-                &[("kg", &format!("{kg:.0}")), ("perkg", &format!("{:.0}", ml_per_kg(p.age))), ("age", &age), ("sex", &sex), ("limit", &limit)],
+                "{weight} × {rate}{age}{sex}, menos el 20 % que ya te da la comida.{limit} Las cuentas por peso son orientativas.",
+                &[("weight", &weight), ("rate", &rate), ("age", &age), ("sex", &sex), ("limit", &limit)],
             )
         }
         None => {
             let base = match p.sex {
-                Some(Sex::Female) => tr("2 L de agua al día a las mujeres"),
-                Some(Sex::Male) => tr("2,5 L de agua al día a los hombres"),
-                None => tr("entre 2 y 2,5 L de agua al día"),
+                Some(Sex::Female) => trf("{amount} de agua al día a las mujeres", &[("amount", &units.total(2000))]),
+                Some(Sex::Male) => trf("{amount} de agua al día a los hombres", &[("amount", &units.total(2500))]),
+                None => trf("entre {low} y {high} de agua al día", &[("low", &units.total(2000)), ("high", &units.total(2500))]),
             };
             let hint = if p.age.is_some() { tr("Indica tu peso para que cuente también tu edad.") } else { tr("Indica tu peso y tu edad para afinarlo.") };
             trf("La EFSA recomienda {base}, y la comida aporta un 20 %. {hint}", &[("base", &base), ("hint", &hint)])
@@ -373,12 +384,15 @@ mod tests {
 
     #[test]
     fn the_explanation_mentions_the_limits() {
+        i18n::set(i18n::Lang::Es);
         let big = Profile { sex: Some(Sex::Male), age: Some(25), weight_kg: Some(150.0) };
         assert_eq!(daily_goal_ml(&big), 4500);
-        assert!(explain(&big).contains("4,5 L"), "{}", explain(&big));
+        assert!(explain(&big, Units::Metric).contains("4,5 L"), "{}", explain(&big, Units::Metric));
+        assert!(explain(&big, Units::Imperial).contains("152 fl oz"), "{}", explain(&big, Units::Imperial));
         let small = Profile { sex: Some(Sex::Female), age: Some(80), weight_kg: Some(30.0) };
         assert_eq!(daily_goal_ml(&small), 1200);
-        assert!(explain(&small).contains("1,2 L"), "{}", explain(&small));
+        assert!(explain(&small, Units::Metric).contains("1,2 L"), "{}", explain(&small, Units::Metric));
+        assert!(explain(&small, Units::Imperial).contains("41 fl oz"), "{}", explain(&small, Units::Imperial));
     }
 
     #[test]

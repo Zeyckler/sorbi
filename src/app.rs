@@ -4,7 +4,7 @@ use crate::autostart;
 use crate::buddy::{self, Look, Pose, Style};
 use crate::fish::Fish;
 use crate::hydration::{self, Drink, Mood, Profile, Schedule, Sex, Status};
-use crate::i18n::{self, Lang, tr, trf};
+use crate::i18n::{self, Lang, Units, tr, trf};
 use crate::pack::{self, Pack};
 use crate::theme;
 use crate::water::Water;
@@ -54,6 +54,8 @@ pub struct Saved {
     daily_on: Option<NaiveDate>,
     /// Launch at login (fallback where the OS cannot be queried, such as Flatpak).
     autostart: bool,
+    /// Display units; `None` follows the system locale region.
+    units: Option<Units>,
 }
 
 impl Default for Saved {
@@ -75,6 +77,7 @@ impl Default for Saved {
             daily: false,
             daily_on: None,
             autostart: false,
+            units: None,
         }
     }
 }
@@ -499,6 +502,10 @@ impl App {
         }
     }
 
+    fn units(&self) -> Units {
+        self.saved.units.unwrap_or_else(Units::system)
+    }
+
     fn status(&self, now: NaiveDateTime) -> Status {
         let daily = hydration::daily_goal_ml(&self.saved.profile);
         hydration::status(now, &self.saved.drinks, &self.saved.schedule, daily, self.saved.glass_ml)
@@ -510,7 +517,8 @@ impl App {
         self.saved.drinks.push(Drink { at: now, ml });
         self.anim.sip = t;
         self.anim.hop = t + 0.25;
-        self.anim.pop = Some((format!("+{ml} ml"), t));
+        let pop = format!("+{}", self.units().small(ml));
+        self.anim.pop = Some((pop, t));
         // Out of sight until the next glass is due, unless it was asked to stay.
         if !self.saved.stay {
             let daily = hydration::daily_goal_ml(&self.saved.profile);
@@ -595,6 +603,7 @@ impl App {
     fn react(&mut self, st: &Status, now: NaiveDateTime, t: f64) {
         let Some(prev) = self.last_mood.replace(st.mood) else { return };
         let name = self.look().name().to_owned();
+        let units = self.units();
         if prev == st.mood {
             if matches!(st.mood, Mood::Thirsty | Mood::Parched) && !self.hidden && t - self.anim.wiggle > 300.0 {
                 self.anim.wiggle = t;
@@ -605,13 +614,16 @@ impl App {
         match st.mood {
             Mood::Thirsty if prev != Mood::Parched => {
                 self.anim.wiggle = t;
-                self.notify(tr("¡Hora de beber agua!"), trf("{name} tiene sed: vas {ml} ml por detrás de tu ritmo.", &[("name", &name), ("ml", &st.behind)]));
+                self.notify(
+                    tr("¡Hora de beber agua!"),
+                    trf("{name} tiene sed: vas {amount} por detrás de tu ritmo.", &[("name", &name), ("amount", &units.small(st.behind))]),
+                );
             }
             Mood::Parched => {
                 self.anim.wiggle = t;
                 self.notify(
                     &trf("{name} tiene muchísima sed", &[("name", &name)]),
-                    trf("Te faltan {amount} para tu objetivo.", &[("amount", &liters(st.goal.saturating_sub(st.drunk)))]),
+                    trf("Te faltan {amount} para tu objetivo.", &[("amount", &units.total(st.goal.saturating_sub(st.drunk)))]),
                 );
             }
             Mood::Done => {
@@ -620,7 +632,7 @@ impl App {
                 if self.hidden && t < self.vanish_at + VANISH {
                     self.vanish_at = self.vanish_at.max(t + CHEER); // let the party finish first
                 }
-                self.notify(tr("¡Objetivo cumplido!"), trf("Has bebido {amount}. {name} está feliz.", &[("amount", &liters(st.drunk)), ("name", &name)]));
+                self.notify(tr("¡Objetivo cumplido!"), trf("Has bebido {amount}. {name} está feliz.", &[("amount", &units.total(st.drunk)), ("name", &name)]));
             }
             // The schedule is over: away until the next one.
             Mood::Asleep => self.hide(t, self.saved.schedule.next_start(now)),
@@ -657,11 +669,12 @@ impl App {
 
     fn menu(&mut self, ui: &mut egui::Ui, t: f64) {
         let glass = self.saved.glass_ml;
-        if ui.button(trf("Beber {ml} ml", &[("ml", &glass)])).clicked() {
+        let units = self.units();
+        if ui.button(trf("Beber {amount}", &[("amount", &units.small(glass))])).clicked() {
             self.drink(glass, t);
         }
         if let Some(last) = self.last_drink()
-            && ui.button(trf("Deshacer +{ml} ml", &[("ml", &last.ml)])).clicked()
+            && ui.button(trf("Deshacer +{amount}", &[("amount", &units.small(last.ml))])).clicked()
         {
             self.undo(t);
         }
@@ -875,10 +888,11 @@ impl App {
         let accent = ui.visuals().selection.bg_fill;
         let weak = ui.visuals().weak_text_color();
         let glass = self.saved.glass_ml;
+        let units = self.units();
         ui.horizontal(|ui| {
             let (rect, resp) = ui.allocate_exact_size(Vec2::splat(112.0), Sense::click());
             buddy::paint(ui.painter(), rect, self.look(), pose, &self.water, &self.fish);
-            if resp.on_hover_text(trf("Haz clic para beber {ml} ml", &[("ml", &glass)])).clicked() {
+            if resp.on_hover_text(trf("Haz clic para beber {amount}", &[("amount", &units.small(glass))])).clicked() {
                 self.drink(glass, t);
             }
             ui.vertical(|ui| {
@@ -890,7 +904,7 @@ impl App {
                     }
                 });
                 ui.label(
-                    RichText::new(trf("{drunk} de {goal}", &[("drunk", &liters(st.drunk)), ("goal", &liters(st.goal))]))
+                    RichText::new(trf("{drunk} de {goal}", &[("drunk", &units.total(st.drunk)), ("goal", &units.total(st.goal))]))
                         .font(FontId::new(28.0, theme::heavy())),
                 );
                 ui.add(
@@ -910,7 +924,7 @@ impl App {
                         });
                     }
                     _ => {
-                        ui.label(RichText::new(status_line(st, &self.saved.schedule, now)).color(weak));
+                        ui.label(RichText::new(status_line(st, &self.saved.schedule, now, units)).color(weak));
                     }
                 }
             });
@@ -938,6 +952,7 @@ impl App {
         let accent = ui.visuals().selection.bg_fill;
         let on_accent = ui.visuals().selection.stroke.color;
         let glass = self.saved.glass_ml;
+        let units = self.units();
         let width = ui.available_width();
         let gap = ui.spacing().item_spacing.x;
         if wide {
@@ -955,7 +970,7 @@ impl App {
                         ui.spacing_mut().item_spacing.x = gap;
                         ui.set_width(actions_w);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.theme_toggle(ui));
-                        let drink = egui::Button::new(RichText::new(trf("Beber {ml} ml", &[("ml", &glass)])).color(on_accent))
+                        let drink = egui::Button::new(RichText::new(trf("Beber {amount}", &[("amount", &units.small(glass))])).color(on_accent))
                             .fill(accent)
                             .min_size(vec2(actions_w, ROW_H));
                         if ui.add(drink).clicked() {
@@ -971,7 +986,8 @@ impl App {
             ui.add_space(4.0);
             let third = vec2((width - 2.0 * gap) / 3.0, ROW_H);
             ui.horizontal(|ui| {
-                let drink = egui::Button::new(RichText::new(trf("Beber {ml} ml", &[("ml", &glass)])).color(on_accent)).fill(accent).min_size(third);
+                let drink =
+                    egui::Button::new(RichText::new(trf("Beber {amount}", &[("amount", &units.small(glass))])).color(on_accent)).fill(accent).min_size(third);
                 if ui.add(drink).clicked() {
                     self.drink(glass, t);
                 }
@@ -1049,21 +1065,33 @@ impl App {
     }
 
     fn settings_profile(&mut self, ui: &mut egui::Ui, divider: bool) {
+        let units = self.units();
         section(ui, tr("Sobre ti"), Some(tr("Opcional. Con tu sexo, edad y peso calculo mejor cuánta agua necesitas.")), divider);
         let profile = &mut self.saved.profile;
         row(ui, tr("Sexo"), |ui, w, _| {
             segmented(ui, w, &mut profile.sex, &[(None, tr("Sin indicar")), (Some(Sex::Female), tr("Mujer")), (Some(Sex::Male), tr("Hombre"))])
         });
         row(ui, tr("Edad"), |ui, w, label| optional(ui, w, label, &mut profile.age, 30, 14..=100, |n| i18n::years(n as u32), tr("Indicar edad")));
-        row(ui, tr("Peso"), |ui, w, label| optional(ui, w, label, &mut profile.weight_kg, 70.0, 30.0..=250.0, |_| " kg".to_owned(), tr("Indicar peso")));
+        row(ui, tr("Peso"), |ui, w, label| match units {
+            Units::Metric => optional(ui, w, label, &mut profile.weight_kg, 70.0, 30.0..=250.0, |_| " kg".to_owned(), tr("Indicar peso")),
+            Units::Imperial => {
+                let prev_lb = profile.weight_kg.map(|kg| i18n::kg_to_lb(kg).round());
+                let mut lb = prev_lb;
+                optional(ui, w, label, &mut lb, 154.0, 66.0..=550.0, |_| " lb".to_owned(), tr("Indicar peso"));
+                if lb != prev_lb {
+                    profile.weight_kg = lb.map(i18n::lb_to_kg);
+                }
+            }
+        });
         let daily = hydration::daily_goal_ml(profile);
-        callout(ui, &trf("Necesitas unos {amount} al día", &[("amount", &liters(daily))]), &hydration::explain(profile));
+        callout(ui, &trf("Necesitas unos {amount} al día", &[("amount", &units.total(daily))]), &hydration::explain(profile, units));
         sources(ui, profile);
     }
 
     fn settings_schedule(&mut self, ui: &mut egui::Ui, divider: bool) {
         let gap = ui.spacing().item_spacing.x;
         let glass = self.saved.glass_ml;
+        let units = self.units();
         let daily = hydration::daily_goal_ml(&self.saved.profile);
         section(ui, tr("Tu horario"), Some(tr("Solo te acompaño y te aviso durante estas horas.")), divider);
         let schedule = &mut self.saved.schedule;
@@ -1082,29 +1110,40 @@ impl App {
         let goal = hydration::period_goal(daily, schedule);
         let every = schedule.minutes() as f32 * glass as f32 / goal as f32;
         let (title, detail) = if schedule.share() >= 1.0 {
-            (trf("Tu horario cubre todo el día: {amount}", &[("amount", &liters(goal))]), String::new())
+            (trf("Tu horario cubre todo el día: {amount}", &[("amount", &units.total(goal))]), String::new())
         } else {
             (
-                trf("En tu horario te tocan {amount}", &[("amount", &liters(goal))]),
+                trf("En tu horario te tocan {amount}", &[("amount", &units.total(goal))]),
                 trf(
                     "Son {window} de tus {awake} h despierto: el {share} % de tus {daily} diarios.",
                     &[
                         ("window", &hours(schedule.minutes())),
                         ("awake", &i18n::number(schedule.awake_hours)),
                         ("share", &format!("{:.0}", schedule.share() * 100.0)),
-                        ("daily", &liters(daily)),
+                        ("daily", &units.total(daily)),
                     ],
                 ),
             )
         };
-        let rhythm = trf("Toca un vaso de {ml} ml cada {every}, más o menos.", &[("ml", &glass), ("every", &hours(every.round() as u32))]);
+        let rhythm = trf("Toca un vaso de {amount} cada {every}, más o menos.", &[("amount", &units.small(glass)), ("every", &hours(every.round() as u32))]);
         callout(ui, &title, format!("{detail} {rhythm}").trim());
     }
 
     fn settings_reminders(&mut self, ui: &mut egui::Ui, divider: bool) {
+        let units = self.units();
         section(ui, tr("Avisos"), None, divider);
         let glass_ml = &mut self.saved.glass_ml;
-        row(ui, tr("Tu vaso"), |ui, w, _| segmented(ui, w, glass_ml, &[(150, "150 ml"), (200, "200 ml"), (250, "250 ml"), (330, "330 ml"), (500, "500 ml")]));
+        row(ui, tr("Tu vaso"), |ui, w, _| match units {
+            Units::Metric => segmented(ui, w, glass_ml, &[(150, "150 ml"), (200, "200 ml"), (250, "250 ml"), (330, "330 ml"), (500, "500 ml")]),
+            Units::Imperial => {
+                let prev_oz = units.fl_oz(*glass_ml);
+                let mut oz = prev_oz;
+                segmented(ui, w, &mut oz, &[(6, "6 fl oz"), (8, "8 fl oz"), (12, "12 fl oz"), (16, "16 fl oz"), (20, "20 fl oz")]);
+                if oz != prev_oz {
+                    *glass_ml = i18n::fl_oz_to_ml(oz);
+                }
+            }
+        });
         ui.checkbox(&mut self.saved.notify, tr("Avisarme también con notificaciones del sistema"));
         let mut launch = self.autostart;
         if ui.checkbox(&mut launch, tr("Abrir Sorbi al iniciar sesión")).changed() {
@@ -1137,6 +1176,22 @@ impl App {
         if choice != self.saved.language {
             self.saved.language = choice;
             self.apply_language(ui.ctx());
+        }
+        section(ui, tr("Unidades"), None, true);
+        let auto_units = trf("Automático ({lang})", &[("lang", &Units::system().short_name())]);
+        let mut units_choice = self.saved.units;
+        egui::ComboBox::from_id_salt("units")
+            .width(width)
+            .popup_style(theme::menu.into())
+            .selected_text(units_choice.map_or(auto_units.clone(), |u| u.name().to_owned()))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut units_choice, None, auto_units);
+                for u in Units::ALL {
+                    ui.selectable_value(&mut units_choice, Some(u), u.name());
+                }
+            });
+        if units_choice != self.saved.units {
+            self.saved.units = units_choice;
         }
     }
 
@@ -1220,8 +1275,9 @@ impl eframe::App for App {
         }
         self.st = self.status(now);
         let st = self.st;
+        let units = self.units();
         if let Some(tray) = &mut self.tray {
-            let mut tooltip = trf("{drunk} de {goal}", &[("drunk", &liters(st.drunk)), ("goal", &liters(st.goal))]);
+            let mut tooltip = trf("{drunk} de {goal}", &[("drunk", &units.total(st.drunk)), ("goal", &units.total(st.goal))]);
             if let Some(next) = self.saved.hidden_until.filter(|_| self.hidden) {
                 tooltip += &format!("\n{}", trf("Vuelvo {when}", &[("when", &when(next, now))]));
             }
@@ -1243,7 +1299,7 @@ impl eframe::App for App {
             self.show(t);
             self.anim.say = Some((tr("¡Toca beber agua!").into(), t, 12.0));
             self.anim.wiggle = t + APPEAR;
-            let body = trf("{name} ha vuelto: toca un vaso de {ml} ml.", &[("name", &self.look().name()), ("ml", &self.saved.glass_ml)]);
+            let body = trf("{name} ha vuelto: toca un vaso de {amount}.", &[("name", &self.look().name()), ("amount", &units.small(self.saved.glass_ml))]);
             self.notify(tr("¡Hora de beber agua!"), body);
         }
         let away = self.hidden && t >= self.vanish_at + VANISH;
@@ -1304,9 +1360,10 @@ impl eframe::App for App {
         let feet = pos2(area.center().x, area.bottom() - 6.0 * zoom);
         let full = Rect::from_min_max(feet - vec2(size / 2.0, size), feet + vec2(size / 2.0, 0.0));
         let sense = if self.hidden { Sense::hover() } else { Sense::click_and_drag() };
+        let units = self.units();
         let resp = ui.interact(full.shrink(12.0 * zoom), Id::unique("buddy"), sense);
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, trf("{name}: beber {ml} ml", &[("name", &self.look().name()), ("ml", &self.saved.glass_ml)]))
+            egui::WidgetInfo::labeled(egui::Role::Button, true, trf("{name}: beber {amount}", &[("name", &self.look().name()), ("amount", &units.small(self.saved.glass_ml))]))
         });
         if !self.hidden {
             if resp.drag_started_by(egui::PointerButton::Primary) {
@@ -1357,7 +1414,7 @@ impl eframe::App for App {
             let dark = ui.visuals().dark_mode;
             if !self.hidden && scale == 1.0 {
                 if hovered {
-                    progress_pill(&painter, area, top, &st, zoom, dark);
+                    progress_pill(&painter, area, top, &st, zoom, dark, units);
                 } else if let Some((text, since)) = self.bubble_text(&st, t) {
                     speech_bubble(&painter, area, top, text, ((t - since) / BUBBLE) as f32, zoom, dark);
                 }
@@ -1738,13 +1795,13 @@ fn theme_switch(ui: &mut egui::Ui) -> egui::Response {
 }
 
 /// How much you've drunk, just above the buddy's head (`top`), however tall it is.
-fn progress_pill(painter: &Painter, area: Rect, top: f32, st: &Status, zoom: f32, dark: bool) {
+fn progress_pill(painter: &Painter, area: Rect, top: f32, st: &Status, zoom: f32, dark: bool, units: Units) {
     let (_, _, ink) = theme::bubble_colors(dark);
     let (track, bar_fill) = theme::pill_bar(dark);
     let center = pos2(area.center().x, (top - 26.0 * zoom).max(area.top() + 24.0 * zoom));
     let rect = Rect::from_center_size(center, vec2(150.0, 44.0) * zoom);
     card(painter, rect, dark);
-    let text = format!("{} / {} ml", st.drunk, st.goal);
+    let text = units.ratio(st.drunk, st.goal);
     painter.text(rect.center() - vec2(0.0, 7.0) * zoom, Align2::CENTER_CENTER, text, FontId::new(14.0 * zoom, theme::heavy()), ink);
     let bar = Rect::from_center_size(rect.center() + vec2(0.0, 11.0) * zoom, vec2(118.0, 6.0) * zoom);
     painter.rect_filled(bar, CornerRadius::same(3), track);
@@ -1964,11 +2021,6 @@ fn time_edit(ui: &mut egui::Ui, width: f32, minutes: &mut u32, label: &str) {
 
 // ---------------------------------------------------------------- words
 
-fn liters(ml: u32) -> String {
-    let s = format!("{:.2}", ml as f32 / 1000.0);
-    format!("{} L", s.trim_end_matches('0').trim_end_matches('.').replace('.', i18n::current().decimal()))
-}
-
 fn hours(minutes: u32) -> String {
     match (minutes / 60, minutes % 60) {
         (0, m) => trf("{m} min", &[("m", &m)]),
@@ -1988,7 +2040,7 @@ fn when(next: NaiveDateTime, now: NaiveDateTime) -> String {
     }
 }
 
-fn status_line(st: &Status, schedule: &Schedule, now: NaiveDateTime) -> String {
+fn status_line(st: &Status, schedule: &Schedule, now: NaiveDateTime, units: Units) -> String {
     match st.mood {
         Mood::Asleep => match schedule.next_start(now) {
             Some(next) => trf("Fuera de tu horario. Vuelvo {when}.", &[("when", &when(next, now))]),
@@ -1996,8 +2048,8 @@ fn status_line(st: &Status, schedule: &Schedule, now: NaiveDateTime) -> String {
         },
         Mood::Done => tr("¡Objetivo cumplido! Lo que bebas ahora es un extra.").to_owned(),
         Mood::Happy => tr("Vas al día. ¡Así da gusto!").to_owned(),
-        Mood::Fine => trf("Vas bien. Te quedan {amount} por beber.", &[("amount", &liters(st.goal.saturating_sub(st.drunk)))]),
-        Mood::Thirsty | Mood::Parched => trf("Vas {ml} ml por detrás de tu ritmo.", &[("ml", &st.behind)]),
+        Mood::Fine => trf("Vas bien. Te quedan {amount} por beber.", &[("amount", &units.total(st.goal.saturating_sub(st.drunk)))]),
+        Mood::Thirsty | Mood::Parched => trf("Vas {amount} por detrás de tu ritmo.", &[("amount", &units.small(st.behind))]),
     }
 }
 

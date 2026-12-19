@@ -94,6 +94,92 @@ impl Lang {
     }
 }
 
+pub const ML_PER_FL_OZ: f32 = 29.573_53;
+pub const LB_PER_KG: f32 = 2.204_622_6;
+
+pub fn fl_oz_to_ml(oz: u32) -> u32 {
+    (oz as f32 * ML_PER_FL_OZ).round() as u32
+}
+
+pub fn kg_to_lb(kg: f32) -> f32 {
+    kg * LB_PER_KG
+}
+
+pub fn lb_to_kg(lb: f32) -> f32 {
+    lb / LB_PER_KG
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Units {
+    Metric,
+    Imperial,
+}
+
+impl Units {
+    pub const ALL: [Units; 2] = [Units::Metric, Units::Imperial];
+
+    /// Full localized name for the units menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Units::Metric => tr("Métrico (L, ml, kg)"),
+            Units::Imperial => tr("Imperial (fl oz, lb)"),
+        }
+    }
+
+    /// Compact universal unit summary for "Automatic (...)".
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Units::Metric => "L, ml, kg",
+            Units::Imperial => "fl oz, lb",
+        }
+    }
+
+    /// Measurement system from a locale tag such as "en-US" or "zh-Hans-US", if it carries a region.
+    fn from_tag(tag: &str) -> Option<Units> {
+        let base = tag.split(['.', '@']).next()?;
+        let region = base.split(['-', '_']).skip(1).find(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))?;
+        let imperial = region.eq_ignore_ascii_case("US") || region.eq_ignore_ascii_case("LR") || region.eq_ignore_ascii_case("MM");
+        Some(if imperial { Units::Imperial } else { Units::Metric })
+    }
+
+    /// The system's unit system based on its locale region, defaulting to metric.
+    pub fn system() -> Units {
+        sys_locale::get_locales().find_map(|tag| Units::from_tag(&tag)).unwrap_or(Units::Metric)
+    }
+
+    /// Whole US fluid ounces for `ml` (`0` stays `0`; small non-zero amounts round up to at least `1`).
+    pub fn fl_oz(self, ml: u32) -> u32 {
+        if ml == 0 { 0 } else { (ml as f32 / ML_PER_FL_OZ).round().max(1.0) as u32 }
+    }
+
+    /// Large volume (daily goal, progress total, remaining): `"2,1 L"` or `"71 fl oz"`.
+    pub fn total(self, ml: u32) -> String {
+        match self {
+            Units::Metric => {
+                let s = format!("{:.2}", ml as f32 / 1000.0);
+                format!("{} L", s.trim_end_matches('0').trim_end_matches('.').replace('.', current().decimal()))
+            }
+            Units::Imperial => format!("{} fl oz", self.fl_oz(ml)),
+        }
+    }
+
+    /// Small volume (glass, sip, behind pace): `"250 ml"` or `"8 fl oz"`.
+    pub fn small(self, ml: u32) -> String {
+        match self {
+            Units::Metric => format!("{ml} ml"),
+            Units::Imperial => format!("{} fl oz", self.fl_oz(ml)),
+        }
+    }
+
+    /// Progress pill ratio: `"500 / 2000 ml"` or `"17 / 68 fl oz"`.
+    pub fn ratio(self, drunk_ml: u32, goal_ml: u32) -> String {
+        match self {
+            Units::Metric => format!("{drunk_ml} / {goal_ml} ml"),
+            Units::Imperial => format!("{} / {} fl oz", self.fl_oz(drunk_ml), self.fl_oz(goal_ml)),
+        }
+    }
+}
+
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
 /// Switches the whole interface to `lang`.
@@ -224,5 +310,33 @@ mod tests {
         assert_eq!(Lang::from_tag("zh-Hans-CN"), Some(Lang::Zh));
         assert_eq!(Lang::from_tag("de"), Some(Lang::De));
         assert_eq!(Lang::from_tag("it-IT"), None);
+    }
+
+    #[test]
+    fn locale_tags_pick_the_units() {
+        assert_eq!(Units::from_tag("en-US"), Some(Units::Imperial));
+        assert_eq!(Units::from_tag("en_US.UTF-8"), Some(Units::Imperial));
+        assert_eq!(Units::from_tag("zh-Hans-US"), Some(Units::Imperial));
+        assert_eq!(Units::from_tag("en-LR"), Some(Units::Imperial));
+        assert_eq!(Units::from_tag("my-MM"), Some(Units::Imperial));
+        assert_eq!(Units::from_tag("en-GB"), Some(Units::Metric));
+        assert_eq!(Units::from_tag("es-ES"), Some(Units::Metric));
+        assert_eq!(Units::from_tag("pt_BR.UTF-8"), Some(Units::Metric));
+        assert_eq!(Units::from_tag("de"), None);
+    }
+
+    #[test]
+    fn units_format_metric_and_imperial() {
+        set(Lang::Es);
+        assert_eq!(Units::Metric.total(2100), "2,1 L");
+        assert_eq!(Units::Imperial.total(2100), "71 fl oz");
+        assert_eq!(Units::Metric.small(250), "250 ml");
+        assert_eq!(Units::Imperial.small(250), "8 fl oz");
+        assert_eq!(Units::Metric.ratio(500, 2000), "500 / 2000 ml");
+        assert_eq!(Units::Imperial.ratio(500, 2000), "17 / 68 fl oz");
+        assert_eq!(Units::Imperial.fl_oz(0), 0);
+        assert_eq!(Units::Imperial.fl_oz(5), 1);
+        assert_eq!(fl_oz_to_ml(8), 237);
+        assert!((lb_to_kg(kg_to_lb(70.0)) - 70.0).abs() < 0.01);
     }
 }

@@ -102,19 +102,16 @@ jobs:
       - uses: actions/checkout@v7
       # refuses a tag that does not match Cargo.toml
       - run: packaging/version.sh
-      - uses: snapcore/action-build@v1
+      - uses: canonical/craft-actions/snapcraft/pack@v1
         id: build
-      - run: mkdir -p dist && cp "${{ steps.build.outputs.snap }}" dist/
+      - run: mkdir -p dist && cp -- ${{ steps.build.outputs.snaps }} dist/
       - uses: actions/upload-artifact@v7
         with:
           name: dist-snap-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
       - if: startsWith(github.ref, 'refs/tags/v') && env.SNAPCRAFT_STORE_CREDENTIALS != ''
-        uses: snapcore/action-publish@v1
-        with:
-          snap: ${{ steps.build.outputs.snap }}
-          release: stable
+        run: snapcraft upload --release=stable dist/*.snap
 
   macos:
     name: macOS (.dmg for Apple Silicon and Intel)
