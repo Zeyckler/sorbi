@@ -1,5 +1,6 @@
 //! The buddy window, its reminders and the settings window.
 
+use crate::autostart;
 use crate::buddy::{self, Look, Pose, Style};
 use crate::fish::Fish;
 use crate::hydration::{self, Drink, Mood, Profile, Schedule, Sex, Status};
@@ -51,6 +52,8 @@ pub struct Saved {
     daily: bool,
     /// The day the buddy on screen was picked for.
     daily_on: Option<NaiveDate>,
+    /// Launch at login (fallback where the OS cannot be queried, such as Flatpak).
+    autostart: bool,
 }
 
 impl Default for Saved {
@@ -71,6 +74,7 @@ impl Default for Saved {
             dark: None,
             daily: false,
             daily_on: None,
+            autostart: false,
         }
     }
 }
@@ -328,6 +332,8 @@ pub struct App {
     was_dragged: bool,
     last_notified: Option<Instant>,
     tray: Option<Tray>,
+    /// Current OS autostart state shown in settings.
+    autostart: bool,
 }
 
 const VANISH: f64 = 0.55;
@@ -360,6 +366,7 @@ impl App {
         for p in packs.iter_mut().filter(|p| saved.pack.as_deref() == Some(p.id.as_str())) {
             p.load(&cc.egui_ctx);
         }
+        let autostart = autostart::is_enabled().unwrap_or(saved.autostart);
         Self {
             place: saved.pos.is_none(),
             zoom: saved.zoom(),
@@ -381,6 +388,7 @@ impl App {
             stored: None,
             icon,
             tray,
+            autostart,
             hidden,
             vanish_at: LONG_AGO,
             appear_at: if hidden { LONG_AGO } else { 0.0 },
@@ -659,8 +667,7 @@ impl App {
         }
         ui.separator();
         if ui.button(tr("Ajustes…")).clicked() {
-            self.settings_open = true;
-            ui.ctx().send_viewport_cmd_to(settings_id(), ViewportCommand::Focus);
+            self.open_settings(ui.ctx());
         }
         if ui.button(tr("Salir")).clicked() {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -750,6 +757,12 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(new));
         self.zoom = zoom;
         self.last_pos = None;
+    }
+
+    fn open_settings(&mut self, ctx: &egui::Context) {
+        self.autostart = autostart::is_enabled().unwrap_or(self.saved.autostart);
+        self.settings_open = true;
+        ctx.send_viewport_cmd_to(settings_id(), ViewportCommand::Focus);
     }
 
     fn settings(&mut self, ctx: &egui::Context, st: &Status, pose: &Pose, now: NaiveDateTime, t: f64) {
@@ -1093,6 +1106,16 @@ impl App {
         let glass_ml = &mut self.saved.glass_ml;
         row(ui, tr("Tu vaso"), |ui, w, _| segmented(ui, w, glass_ml, &[(150, "150 ml"), (200, "200 ml"), (250, "250 ml"), (330, "330 ml"), (500, "500 ml")]));
         ui.checkbox(&mut self.saved.notify, tr("Avisarme también con notificaciones del sistema"));
+        let mut launch = self.autostart;
+        if ui.checkbox(&mut launch, tr("Abrir Sorbi al iniciar sesión")).changed() {
+            match autostart::set_enabled(launch) {
+                Ok(()) => {
+                    self.autostart = launch;
+                    self.saved.autostart = launch;
+                }
+                Err(err) => eprintln!("sorbi: cannot change autostart: {err}"),
+            }
+        }
     }
 
     fn settings_language(&mut self, ui: &mut egui::Ui, divider: bool) {
@@ -1173,9 +1196,8 @@ impl eframe::App for App {
         let now = Local::now().naive_local();
         // A second launch asks for the buddy and its settings.
         if show_request().is_some_and(|path| std::fs::remove_file(path).is_ok()) {
-            self.settings_open = true;
+            self.open_settings(ctx);
             self.show(t);
-            ctx.send_viewport_cmd_to(settings_id(), ViewportCommand::Focus);
         }
         let actions: Vec<TrayAction> = self.tray.as_ref().map(|tray| tray.actions.try_iter().collect()).unwrap_or_default();
         for action in actions {
@@ -1187,10 +1209,7 @@ impl eframe::App for App {
                     self.show(t);
                 }
                 TrayAction::Drink => self.drink(self.saved.glass_ml, t),
-                TrayAction::Settings => {
-                    self.settings_open = true;
-                    ctx.send_viewport_cmd_to(settings_id(), ViewportCommand::Focus);
-                }
+                TrayAction::Settings => self.open_settings(ctx),
                 TrayAction::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
