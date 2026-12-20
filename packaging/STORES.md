@@ -51,3 +51,17 @@ before each tag (`packaging/version.sh` checks).
    pull request there with the new `tag`, `commit` and `cargo-sources.json`.
 6. **Once**: log in to <https://flathub.org> with GitHub and verify the app (the check mark next
    to its name), which works because the id matches `github.com/Zeyckler`.
+
+## WinGet (Windows)
+
+Sorbi is packaged for WinGet under the identifier `Zeyckler.Sorbi` in
+<https://github.com/microsoft/winget-pkgs>, pointing to the universal x64/ARM64 Inno Setup
+installer attached to each GitHub release.
+
+1. **Once**: wait for the initial package pull request in `microsoft/winget-pkgs` to be merged
+   (and sign the Microsoft CLA if requested on the PR).
+2. **Once**: create a GitHub Classic Personal Access Token with the `public_repo` scope and save
+   it as the repository secret `WINGET_TOKEN` (Settings, Secrets and variables, Actions).
+3. Push a `v*` tag: the release workflow runs `vedantmgoyal9/winget-releaser@v2` after uploading
+   the release assets and opens an update pull request in `microsoft/winget-pkgs` via the
+   `Zeyckler/winget-pkgs` fork.

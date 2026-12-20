@@ -177,6 +177,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # With this repository secret (Classic PAT with public_repo scope), a tag also opens
+      # a WinGet update PR in microsoft/winget-pkgs once the initial package is merged.
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -220,3 +224,11 @@ jobs:
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "Sorbi ${TAG#v}" --notes-file release-notes.md
           gh release upload "$TAG" dist/* --clobber
+      - name: Publish to WinGet
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: Zeyckler.Sorbi
+          installers-regex: 'windows-setup\.exe$'
+          release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+          token: ${{ secrets.WINGET_TOKEN }}
