@@ -178,17 +178,45 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           path: dist
           merge-multiple: true
       - run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Extract release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          ver = os.environ["TAG"].lstrip("v")
+          root = ET.parse("packaging/linux/flatpak/sorbi.metainfo.xml").getroot()
+          rel = root.find(f"./releases/release[@version='{ver}']")
+          assert rel is not None, f"missing release {ver} in sorbi.metainfo.xml"
+          desc = rel.find("description")
+          lang_attr = "{http://www.w3.org/XML/1998/namespace}lang"
+          def render(lang):
+              lines = []
+              for child in desc:
+                  if child.tag == "p" and child.attrib.get(lang_attr) == lang:
+                      lines.append(child.text.strip())
+                      lines.append("")
+                  elif child.tag == "ul":
+                      for li in child.findall("li"):
+                          if li.attrib.get(lang_attr) == lang:
+                              lines.append(f"- {li.text.strip()}")
+              return "\n".join(lines).strip()
+          en, es = render(None), render("es")
+          body = f"{en}\n\n---\n\n### Español\n\n{es}\n" if es else f"{en}\n"
+          open("release-notes.md", "w", encoding="utf-8").write(body)
+          PY
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "Sorbi ${TAG#v}" --generate-notes
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "Sorbi ${TAG#v}" --notes-file release-notes.md
           gh release upload "$TAG" dist/* --clobber

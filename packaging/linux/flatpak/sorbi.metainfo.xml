@@ -79,19 +79,50 @@
   <releases>
     <release version="0.2.0" date="2026-12-20">
       <description>
-        <p>OLED-friendly dark mode with WCAG AA contrast, OS autostart at login, metric/imperial units with automatic region detection, quick pause/snooze mode, custom daily goals and glass sizes, 7-day history chart with streaks, buddy opacity and position lock, and an optional gentle droplet sound.</p>
-        <p xml:lang="es">Modo oscuro para pantallas OLED con contraste WCAG AA, inicio automático con el sistema, unidades métricas o imperiales con detección automática, modo pausa rápido, objetivo diario y tamaño de vaso personalizados, gráfica semanal de 7 días con rachas, opacidad y bloqueo de posición del compañero, y sonido suave opcional al avisar.</p>
+        <p>A major quality-of-life update with pause mode, weekly tracking, custom goals, units, and more.</p>
+        <p xml:lang="es">Gran actualización con modo pausa, historial semanal, objetivos a medida, unidades y mucho más.</p>
+        <ul>
+          <li>Quick pause / Do Not Disturb (15 min, 30 min, 1 hour, or until tomorrow) from right-click or the tray icon, with one-click resume</li>
+          <li xml:lang="es">Modo pausa rápido (15 min, 30 min, 1 hora o hasta mañana) desde el clic derecho o la bandeja, con opción para reanudar cuando quieras</li>
+          <li>Custom daily hydration goal, custom glass size, and quick logging of other drink amounts without changing your usual glass</li>
+          <li xml:lang="es">Objetivo diario y tamaño de vaso a tu medida, además de poder registrar otra cantidad puntual sin cambiar tu vaso habitual</li>
+          <li>Last 7 days progress chart and daily streak counter in Settings</li>
+          <li xml:lang="es">Gráfica de los últimos 7 días y contador de rachas en Ajustes</li>
+          <li>Metric (L, ml, kg) and Imperial (fl oz, lb) units, automatically detected from your region</li>
+          <li xml:lang="es">Unidades métricas (L, ml, kg) e imperiales (fl oz, lb), detectadas automáticamente según tu región</li>
+          <li>Automatic startup at login toggle right inside Settings</li>
+          <li xml:lang="es">Opción para activar o desactivar el inicio automático con el sistema directamente en los ajustes</li>
+          <li>Buddy opacity slider (40 % to 100 %) and position lock to prevent accidental drags</li>
+          <li xml:lang="es">Deslizador de opacidad (40 % a 100 %) y bloqueo de posición para no mover al compañero sin querer al hacer clic rápido</li>
+          <li>Optional gentle water-droplet sound when it is time to drink</li>
+          <li xml:lang="es">Sonido suave opcional de gota de agua cuando toca beber</li>
+          <li>Deeper, higher-contrast dark mode designed for OLED screens</li>
+          <li xml:lang="es">Modo oscuro más profundo y con mejor contraste, pensado para pantallas OLED</li>
+        </ul>
       </description>
     </release>
     <release version="0.1.1" date="2026-12-19">
       <description>
-        <p>Native transparent buddy window on Windows (DirectX 12 with DirectComposition), real-time water physics while dragging, and redesigned Michi, Varadita and Sorbi visuals.</p>
-        <p xml:lang="es">Ventana transparente nativa en Windows (DirectX 12 con DirectComposition), físicas del agua en tiempo real al arrastrar la mascota y rediseño visual de Michi, Varadita y Sorbi.</p>
+        <p>Visual polish, smoother animations while moving your buddy, and a cleaner Windows experience.</p>
+        <p xml:lang="es">Mejoras visuales, animaciones fluidas al mover la mascota y una experiencia más pulida en Windows.</p>
+        <ul>
+          <li>Fixed the black box behind the buddy on Windows so it floats cleanly with a transparent background</li>
+          <li xml:lang="es">Corregido el recuadro negro detrás de la mascota en Windows para que flote con fondo totalmente transparente</li>
+          <li>Animations and water movement now keep playing smoothly in real time while dragging your buddy</li>
+          <li xml:lang="es">Las animaciones y el agua ahora se mueven en tiempo real mientras arrastras a tu compañero</li>
+          <li>Redesigned Kitty with paws and a curved tail, refined Beachy's fins, tail and waves, and made Sorbi's bubbles smoother</li>
+          <li xml:lang="es">Rediseño de Michi con patitas y cola curva, mejoras en las aletas, la cola y las olas de Varadita, y burbujas más suaves en Sorbi</li>
+          <li>Responsive Settings window that arranges into columns when widened</li>
+          <li xml:lang="es">Ventana de ajustes adaptable que se organiza en columnas al ampliarla</li>
+          <li>Fixed an issue where buddies could stay asleep after logging a drink</li>
+          <li xml:lang="es">Corregido un fallo que podía dejar a los compañeros dormidos después de beber agua</li>
+        </ul>
       </description>
     </release>
     <release version="0.1.0" date="2026-12-17">
       <description>
-        <p>First release.</p>
+        <p>First release of Sorbi: a little desktop buddy that reminds you to drink water throughout your day, with six animated buddies, custom buddy packs, flexible schedules, light and dark modes, and 11 languages.</p>
+        <p xml:lang="es">Primera versión de Sorbi: una pequeña mascota de escritorio que te recuerda beber agua durante el día, con seis compañeros animados, soporte para compañeros personalizados, horario flexible, modo claro y oscuro, y 11 idiomas.</p>
       </description>
     </release>
   </releases>
