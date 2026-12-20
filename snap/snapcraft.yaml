@@ -9,10 +9,11 @@ description: |
   behind. Click it every time you drink a glass: it hides and comes back when the next one is due,
   going by your schedule.
 
-  * A daily goal from European reference values, adjusted to your weight and age if you like
+  * A daily goal from European reference values, adjusted to your weight and age if you like, or set manually
   * Six buddies that show your progress, a different one every day if you like, and your own
     ones from buddy packs
-  * Light or dark, in 11 languages
+  * Quick pause/snooze mode, 7-day history with streaks, metric or imperial units, and autostart at login
+  * Light or OLED-friendly dark mode, in 11 languages
   * Light on your computer: it sleeps whenever nothing moves
 adopt-info: sorbi
 base: core24
@@ -39,6 +40,8 @@ apps:
       - unity7
       # buddy packs dragged in from your home folder
       - home
+      # optional subtle reminder sound
+      - audio-playback
 
 parts:
   sorbi:

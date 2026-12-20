@@ -17,6 +17,8 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # read the buddy packs you drag onto the settings window
   - --filesystem=home:ro
+  # optional subtle reminder sound
+  - --socket=pulseaudio
 modules:
   - name: sorbi
     buildsystem: simple

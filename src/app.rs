@@ -1083,7 +1083,7 @@ impl App {
                             if ui.add(drink).clicked() {
                                 self.drink(glass, t);
                             }
-                            let more = ui.add_sized([ROW_H, ROW_H], egui::Button::new("▾")).on_hover_text(tr("Otra cantidad"));
+                            let more = ui.add_sized([ROW_H, ROW_H], egui::Button::new("…")).on_hover_text(tr("Otra cantidad"));
                             egui::Popup::menu(&more).style(theme::menu).show(|ui| {
                                 for (ml, label) in quick_amounts(units, glass) {
                                     if ui.button(label).clicked() {
@@ -1110,7 +1110,7 @@ impl App {
                 if ui.add(drink).clicked() {
                     self.drink(glass, t);
                 }
-                let more = ui.add_sized([ROW_H, ROW_H], egui::Button::new("▾")).on_hover_text(tr("Otra cantidad"));
+                let more = ui.add_sized([ROW_H, ROW_H], egui::Button::new("…")).on_hover_text(tr("Otra cantidad"));
                 egui::Popup::menu(&more).style(theme::menu).show(|ui| {
                     for (ml, label) in quick_amounts(units, glass) {
                         if ui.button(label).clicked() {

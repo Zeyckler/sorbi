@@ -14,12 +14,12 @@ A little desktop buddy that reminds you to drink water. It lives in a corner of 
 
 - **Click the buddy** every time you drink a glass. It hides with a little animation and comes back when the next glass is due, going by your schedule and what you've drunk so far. If you'd rather keep it in sight, set "Al beber" to "Se queda a la vista" in the settings: it then stays and reminds you with its face, a speech bubble and, if you want, notifications.
 - **Drag it** wherever you like. It remembers the spot, and its water sloshes as it moves.
-- **Right-click** to drink, undo, open the settings or quit.
+- **Right-click** to drink (your usual glass or another amount), undo, pause (`15 min`, `30 min`, `1 h`, or until tomorrow), open the settings or quit.
 - **Hover** to see how much you've drunk and how much is left.
-- **Tray icon**: click it to bring the buddy back. Its menu logs a glass, opens the settings or quits, and hovering it shows your progress and when the buddy will be back.
+- **Tray icon**: click it to bring the buddy back. Its menu logs a glass, pauses reminders (`1 h` or until tomorrow), opens the settings or quits, and hovering it shows your progress and when the buddy will be back.
 - **Launch it again** (from your app menu, say) to bring the buddy and its settings back even while it's hiding. Handy on desktops without a tray.
 
-In the settings you can also change its size (50 % to 200 %), reset what you've drunk today, get a different buddy every day, switch between light and dark with the sun and moon button (it follows your system until you do) and pick the language. Sorbi speaks Spanish, English, Chinese, Hindi, French, Bengali, Portuguese, Russian, Indonesian, German and Japanese, and follows your system's language by default (English when it doesn't speak it). Arabic and Urdu will come once the interface toolkit can lay out right-to-left text. Translations are welcome: they live in `locales/`.
+In the settings (which adapt from 1 to 3 columns as you widen the window), you can also change the buddy's size (`50 %` to `200 %`) and opacity (`40 %` to `100 %`), lock its position, reset what you've drunk today, get a different buddy every day, set a custom daily goal or glass size, view your **Last 7 days** bar chart and streak, enable an optional gentle water-droplet sound and autostart at login, switch between light and OLED-friendly dark mode with the sun and moon button (it follows your system until you do), pick metric (`L, ml, kg`) or imperial (`fl oz, lb`) units (auto-detected from your system region), and choose the language. Sorbi speaks Spanish, English, Chinese, Hindi, French, Bengali, Portuguese, Russian, Indonesian, German and Japanese, and follows your system's language by default (English when it doesn't speak it). Arabic and Urdu will come once the interface toolkit can lay out right-to-left text. Translations are welcome: they live in `locales/`.
 
 **Make your own buddy**: a buddy pack is a folder with PNG pictures (one per mood) and a small `buddy.json`, and it can even bring simulated water. Drag its folder onto the settings window to add it. [docs/buddy-packs.md](docs/buddy-packs.md) explains how to make one, starting from the example in [docs/example-pack](docs/example-pack/vaso).
 
@@ -67,7 +67,7 @@ Or download the file for your system from the [Releases](../../releases) page:
 
 - **Windows** (10 or 11, on Intel/AMD or ARM PCs): `sorbi-…-windows-setup.exe`. It installs for your user, without administrator rights, picks the right build for your PC and can open Sorbi when you sign in. The installer isn't signed yet, so SmartScreen may warn about an unknown publisher: choose "More info" and then "Run anyway". There are also portable `.zip` files for x64 and ARM64.
 - **macOS** (11 or newer, Apple Silicon or Intel): `sorbi-…-macos-universal.dmg`. Open it and drag Sorbi into Applications. It isn't notarized by Apple yet, so macOS refuses to open it the first time: go to System Settings → Privacy & Security and choose "Open Anyway".
-- **Linux** (x86-64): the `.flatpak` works on any distribution: open it with Discover or GNOME Software, or run `flatpak install --user sorbi-…-linux-x86_64.flatpak`. In its sandbox Sorbi gets X11 (to stay above your windows), notifications, the tray, and read-only access to your home folder (to add the buddy packs you drag in). If you prefer a classic package: the `.deb` for Ubuntu, Kubuntu, Debian or Mint (`sudo apt install ./sorbi_…_amd64.deb`), the `.rpm` for Fedora or openSUSE (`sudo dnf install ./sorbi-….x86_64.rpm`), or the `.tar.gz` for anything else: unpack it and run `./install.sh`, which installs it for your user in `~/.local`.
+- **Linux** (x86-64): the `.flatpak` works on any distribution: open it with Discover or GNOME Software, or run `flatpak install --user sorbi-…-linux-x86_64.flatpak`. In its sandbox Sorbi gets X11 (to stay above your windows), notifications, the tray, audio playback (for the optional reminder sound), and read-only access to your home folder (to add the buddy packs you drag in). If you prefer a classic package: the `.deb` for Ubuntu, Kubuntu, Debian or Mint (`sudo apt install ./sorbi_…_amd64.deb`), the `.rpm` for Fedora or openSUSE (`sudo dnf install ./sorbi-….x86_64.rpm`), or the `.tar.gz` for anything else: unpack it and run `./install.sh`, which installs it for your user in `~/.local`.
 
 ## Build
 
@@ -89,7 +89,7 @@ The program ends up in `target/release/sorbi` (`sorbi.exe` on Windows). Only one
 
 - **KDE Plasma** (tested on Plasma 6, Wayland): the app runs through XWayland, which every Wayland desktop ships, because Wayland doesn't let an app keep a window above the others or choose where it goes. On an X11 session it runs directly, and with no X server at all it falls back to Wayland itself, as an ordinary window. The buddy stays out of the taskbar and Alt+Tab; the tray icon uses the desktop's StatusNotifierItem tray.
 - **Other Linux desktops**: should work the same way. On GNOME the tray needs the AppIndicator extension.
-- **Windows**: the `.exe` has been run under Wine (it starts, saves its data in `%APPDATA%`, reminds and refuses a second copy); it still needs testing on real Windows. Notifications show up under PowerShell's name.
+- **Windows**: runs natively on Windows 10 and 11 (x64 and ARM64) using DirectX 12 with DirectComposition for per-pixel transparent buddy windows on hardware GPUs, real-time water physics while dragging, and native Registry/Startup autostart.
 - **macOS**: it builds but hasn't been tried on a Mac. It has no Dock icon: use the buddy and its menu bar icon.
 
 The window around the buddy is a small transparent rectangle: while the buddy is showing, its empty corners don't let clicks through to what's behind.

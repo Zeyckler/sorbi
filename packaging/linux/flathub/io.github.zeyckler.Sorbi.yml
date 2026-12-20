@@ -19,6 +19,8 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # read the buddy packs you drag onto the settings window
   - --filesystem=home:ro
+  # optional subtle reminder sound
+  - --socket=pulseaudio
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
   env:
@@ -37,6 +39,6 @@ modules:
     sources:
       - type: git
         url: https://github.com/Zeyckler/sorbi.git
-        tag: v0.1.0
+        tag: v0.2.0
         # commit: the tag's commit, once it exists (Flathub asks for both)
       - cargo-sources.json

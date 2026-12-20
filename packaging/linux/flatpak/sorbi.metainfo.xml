@@ -24,12 +24,14 @@
     <p>Sorbi lives in a corner of your screen, above your windows, and gets thirsty when you fall behind. Click it every time you drink a glass: it hides and comes back when the next one is due, going by your schedule.</p>
     <p xml:lang="es">Sorbi vive en una esquina de la pantalla, por encima de tus ventanas, y se pone sediento cuando vas con retraso. Haz clic cada vez que bebas un vaso: se esconde y vuelve cuando toca el siguiente, según tu horario.</p>
     <ul>
-      <li>A daily goal from European reference values, adjusted to your weight and age if you like</li>
-      <li xml:lang="es">Un objetivo diario a partir de los valores de referencia europeos, ajustado a tu peso y edad si quieres</li>
+      <li>A daily goal from European reference values, adjusted to your weight and age if you like, or set manually</li>
+      <li xml:lang="es">Un objetivo diario a partir de los valores de referencia europeos, ajustado a tu peso y edad si quieres, o fijado manualmente</li>
       <li>Six buddies that show your progress, a different one every day if you like, and your own ones from buddy packs</li>
       <li xml:lang="es">Seis compañeros que enseñan tu progreso, uno distinto cada día si quieres, y los tuyos propios con paquetes de compañero</li>
-      <li>Light or dark, in 11 languages</li>
-      <li xml:lang="es">Claro u oscuro, en 11 idiomas</li>
+      <li>Quick pause/snooze mode, 7-day history with streaks, metric or imperial units, and autostart at login</li>
+      <li xml:lang="es">Modo pausa rápido, historial de 7 días con rachas, unidades métricas o imperiales e inicio automático con el sistema</li>
+      <li>Light or OLED-friendly dark mode, in 11 languages</li>
+      <li xml:lang="es">Modo claro o modo oscuro para pantallas OLED, en 11 idiomas</li>
       <li>Light on your computer: it sleeps whenever nothing moves</li>
       <li xml:lang="es">Ligero: duerme siempre que nada se mueve</li>
     </ul>
@@ -75,6 +77,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-20">
+      <description>
+        <p>OLED-friendly dark mode with WCAG AA contrast, OS autostart at login, metric/imperial units with automatic region detection, quick pause/snooze mode, custom daily goals and glass sizes, 7-day history chart with streaks, buddy opacity and position lock, and an optional gentle droplet sound.</p>
+        <p xml:lang="es">Modo oscuro para pantallas OLED con contraste WCAG AA, inicio automático con el sistema, unidades métricas o imperiales con detección automática, modo pausa rápido, objetivo diario y tamaño de vaso personalizados, gráfica semanal de 7 días con rachas, opacidad y bloqueo de posición del compañero, y sonido suave opcional al avisar.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-19">
       <description>
         <p>Native transparent buddy window on Windows (DirectX 12 with DirectComposition), real-time water physics while dragging, and redesigned Michi, Varadita and Sorbi visuals.</p>

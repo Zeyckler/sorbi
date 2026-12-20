@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-/// Current autostart state, or `None` when the platform cannot be queried synchronously (Flatpak).
+/// Current autostart state, or `None` when the platform cannot be queried synchronously (Flatpak and Snap).
 pub fn is_enabled() -> Option<bool> {
     platform::is_enabled()
 }
@@ -228,8 +228,8 @@ mod platform {
     use zbus::blocking::{Proxy, connection::Builder};
     use zbus::zvariant::{OwnedObjectPath, Value};
 
-    fn is_flatpak() -> bool {
-        std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+    fn uses_portal() -> bool {
+        std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty()) || std::env::var_os("SNAP").is_some_and(|v| !v.is_empty())
     }
 
     fn autostart_dir() -> Option<PathBuf> {
@@ -246,10 +246,10 @@ mod platform {
     }
 
     pub fn is_enabled() -> Option<bool> {
-        if is_flatpak() { None } else { Some(desktop_paths().iter().any(|p| p.is_file())) }
+        if uses_portal() { None } else { Some(desktop_paths().iter().any(|p| p.is_file())) }
     }
 
-    fn set_flatpak(enable: bool) -> Result<(), String> {
+    fn set_portal(enable: bool) -> Result<(), String> {
         let bus = Builder::session().and_then(|b| b.method_timeout(Duration::from_millis(500)).build()).map_err(|e| e.to_string())?;
         let portal = Proxy::new(&bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Background")
             .map_err(|e| e.to_string())?;
@@ -259,21 +259,16 @@ mod platform {
     }
 
     pub fn set_enabled(enable: bool) -> Result<(), String> {
-        if is_flatpak() {
-            return set_flatpak(enable);
+        if uses_portal() {
+            return set_portal(enable);
         }
         let paths = desktop_paths();
         let Some(primary) = paths.first() else {
             return Err("cannot locate autostart directory".to_owned());
         };
         if enable {
-            let exec = if std::env::var_os("SNAP").is_some_and(|v| !v.is_empty()) {
-                "sorbi".to_owned()
-            } else {
-                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                desktop_exec(&exe)
-            };
-            write_atomic(primary, &desktop_entry(&exec))?;
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            write_atomic(primary, &desktop_entry(&desktop_exec(&exe)))?;
             for legacy in &paths[1..] {
                 remove_if_exists(legacy)?;
             }
