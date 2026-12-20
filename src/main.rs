@@ -7,6 +7,7 @@ mod fish;
 mod hydration;
 mod i18n;
 mod pack;
+mod sound;
 mod theme;
 mod water;
 

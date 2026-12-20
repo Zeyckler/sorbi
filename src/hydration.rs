@@ -16,6 +16,8 @@ pub struct Profile {
     pub sex: Option<Sex>,
     pub age: Option<u32>,
     pub weight_kg: Option<f32>,
+    /// Manual daily goal override in ml; `None` computes it from EFSA / weight.
+    pub goal_ml: Option<u32>,
 }
 
 /// Water per kg of body weight by age band: a dietetics rule of thumb, widely used but without a
@@ -52,6 +54,9 @@ const FROM_DRINKS: f32 = 0.8;
 
 /// Recommended water to drink in a whole day, in ml.
 pub fn daily_goal_ml(p: &Profile) -> u32 {
+    if let Some(goal) = p.goal_ml {
+        return goal.clamp(500, 6000);
+    }
     let total = match p.weight_kg {
         Some(kg) => kg * ml_per_kg(p.age) * sex_factor(p.sex),
         // EFSA keeps the same intake for all adults, so age only counts together with weight.
@@ -62,6 +67,9 @@ pub fn daily_goal_ml(p: &Profile) -> u32 {
 
 /// One sentence telling where the daily goal comes from.
 pub fn explain(p: &Profile, units: Units) -> String {
+    if p.goal_ml.is_some() {
+        return tr("Objetivo diario fijado manualmente.").to_owned();
+    }
     let sex = match p.sex {
         Some(Sex::Female) => tr(", ajustado ×0,9 por ser mujer"),
         Some(Sex::Male) => "",
@@ -121,6 +129,9 @@ pub fn forget_window(drinks: &mut Vec<Drink>, schedule: &Schedule, now: NaiveDat
 
 /// The studies behind `daily_goal_ml` for this profile: (short name, link, what it says).
 pub fn sources(p: &Profile) -> Vec<(&'static str, &'static str, &'static str)> {
+    if p.goal_ml.is_some() {
+        return Vec::new();
+    }
     let efsa = (
         "EFSA (2010)",
         "https://doi.org/10.2903/j.efsa.2010.1459",
@@ -284,6 +295,60 @@ pub fn comeback(now: NaiveDateTime, drinks: &[Drink], schedule: &Schedule, daily
     if at > latest { next_window() } else { Some(at) }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DaySummary {
+    pub date: NaiveDate,
+    pub drunk: u32,
+    pub goal: u32,
+    pub active: bool,
+}
+
+/// Water drunk during the schedule window starting on `date` (or on calendar `date` if that day is off).
+fn drunk_for_day(date: NaiveDate, drinks: &[Drink], schedule: &Schedule) -> u32 {
+    let active = schedule.active(&date);
+    if active && let Some(start_time) = schedule.start_time() {
+        let start = date.and_time(start_time);
+        let end = start + TimeDelta::minutes(schedule.minutes() as i64);
+        drinks.iter().filter(|d| d.at >= start && d.at < end).fold(0u32, |acc, d| acc.saturating_add(d.ml))
+    } else {
+        drinks.iter().filter(|d| d.at.date() == date).fold(0u32, |acc, d| acc.saturating_add(d.ml))
+    }
+}
+
+/// Daily summaries for the last `days` days ending on today's schedule day (oldest first).
+pub fn history(now: NaiveDateTime, drinks: &[Drink], schedule: &Schedule, daily: u32, days: usize) -> Vec<DaySummary> {
+    let today = schedule.window_at(now).map_or(now.date(), |(s, _)| s.date());
+    let goal = period_goal(daily, schedule);
+    (0..days)
+        .rev()
+        .map(|back| {
+            let date = today - TimeDelta::days(back as i64);
+            DaySummary { date, drunk: drunk_for_day(date, drinks, schedule), goal, active: schedule.active(&date) }
+        })
+        .collect()
+}
+
+/// Consecutive scheduled days meeting the goal (skipping days off; an unfinished today does not break the streak).
+pub fn streak(now: NaiveDateTime, drinks: &[Drink], schedule: &Schedule, daily: u32) -> u32 {
+    let today = schedule.window_at(now).map_or(now.date(), |(s, _)| s.date());
+    let goal = period_goal(daily, schedule);
+    let mut count = 0;
+    for back in 0..90 {
+        let date = today - TimeDelta::days(back);
+        if !schedule.active(&date) {
+            continue;
+        }
+        if drunk_for_day(date, drinks, schedule) >= goal {
+            count += 1;
+        } else if back == 0 {
+            continue;
+        } else {
+            break;
+        }
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,7 +359,7 @@ mod tests {
     }
 
     fn profile(sex: Option<Sex>, age: Option<u32>, weight_kg: Option<f32>) -> Profile {
-        Profile { sex, age, weight_kg }
+        Profile { sex, age, weight_kg, goal_ml: None }
     }
 
     #[test]
@@ -385,11 +450,11 @@ mod tests {
     #[test]
     fn the_explanation_mentions_the_limits() {
         i18n::set(i18n::Lang::Es);
-        let big = Profile { sex: Some(Sex::Male), age: Some(25), weight_kg: Some(150.0) };
+        let big = profile(Some(Sex::Male), Some(25), Some(150.0));
         assert_eq!(daily_goal_ml(&big), 4500);
         assert!(explain(&big, Units::Metric).contains("4,5 L"), "{}", explain(&big, Units::Metric));
         assert!(explain(&big, Units::Imperial).contains("152 fl oz"), "{}", explain(&big, Units::Imperial));
-        let small = Profile { sex: Some(Sex::Female), age: Some(80), weight_kg: Some(30.0) };
+        let small = profile(Some(Sex::Female), Some(80), Some(30.0));
         assert_eq!(daily_goal_ml(&small), 1200);
         assert!(explain(&small, Units::Metric).contains("1,2 L"), "{}", explain(&small, Units::Metric));
         assert!(explain(&small, Units::Imperial).contains("41 fl oz"), "{}", explain(&small, Units::Imperial));
@@ -410,5 +475,36 @@ mod tests {
         let monday = [Drink { at: at(14, 10, 0), ml: 500 }];
         assert_eq!(status(at(14, 20, 0), &monday, &s, 2000, 250).drunk, 500, "evening still shows the day");
         assert_eq!(status(at(15, 10, 0), &monday, &s, 2000, 250).drunk, 0);
+    }
+
+    #[test]
+    fn custom_daily_goal_overrides_and_clamps() {
+        let p = Profile { goal_ml: Some(3200), ..Profile::default() };
+        assert_eq!(daily_goal_ml(&p), 3200);
+        assert!(sources(&p).is_empty());
+        assert_eq!(daily_goal_ml(&Profile { goal_ml: Some(100), ..Profile::default() }), 500);
+        assert_eq!(daily_goal_ml(&Profile { goal_ml: Some(9000), ..Profile::default() }), 6000);
+    }
+
+    #[test]
+    fn history_groups_last_seven_days() {
+        let s = Schedule::default();
+        let drinks = [Drink { at: at(14, 10, 0), ml: 1000 }, Drink { at: at(16, 12, 0), ml: 500 }];
+        let days = history(at(16, 13, 0), &drinks, &s, 2000, 7);
+        assert_eq!(days.len(), 7);
+        assert_eq!(days[4].drunk, 1000);
+        assert_eq!(days[6].drunk, 500);
+        assert_eq!(days[6].goal, 1000);
+        assert!(days[6].active);
+    }
+
+    #[test]
+    fn streak_counts_active_days_and_skips_days_off_and_unfinished_today() {
+        let s = Schedule::default();
+        // 2026-12-21 is Monday; 19-20 (Sat-Sun) are off; 18 (Fri) and 17 (Thu) met 1000 ml.
+        let drinks = [Drink { at: at(17, 10, 0), ml: 1000 }, Drink { at: at(18, 10, 0), ml: 1000 }, Drink { at: at(21, 10, 0), ml: 250 }];
+        assert_eq!(streak(at(21, 11, 0), &drinks, &s, 2000), 2);
+        let with_today = [Drink { at: at(17, 10, 0), ml: 1000 }, Drink { at: at(18, 10, 0), ml: 1000 }, Drink { at: at(21, 10, 0), ml: 1000 }];
+        assert_eq!(streak(at(21, 11, 0), &with_today, &s, 2000), 3);
     }
 }
