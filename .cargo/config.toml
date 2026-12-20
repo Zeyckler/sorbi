@@ -1,0 +1,4 @@
+# Statically link the MSVC C runtime (VCRUNTIME140.dll) into Windows binaries so Sorbi
+# runs out of the box on clean Windows installations without Visual C++ Redistributable.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
