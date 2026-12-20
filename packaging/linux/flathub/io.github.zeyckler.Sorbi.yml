@@ -39,6 +39,6 @@ modules:
     sources:
       - type: git
         url: https://github.com/Zeyckler/sorbi.git
-        tag: v0.2.0
+        tag: v0.2.1
         # commit: the tag's commit, once it exists (Flathub asks for both)
       - cargo-sources.json

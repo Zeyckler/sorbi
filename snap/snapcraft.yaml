@@ -5,16 +5,15 @@ name: sorbi
 title: Sorbi
 summary: A little desktop buddy that reminds you to drink water
 description: |
-  Sorbi lives in a corner of your screen, above your windows, and gets thirsty when you fall
-  behind. Click it every time you drink a glass: it hides and comes back when the next one is due,
-  going by your schedule.
+  Sorbi is a lightweight floating desktop application that reminds you to drink water throughout
+  your day. Click your buddy after each glass and it stays out of the way until your next
+  scheduled reminder.
 
-  * A daily goal from European reference values, adjusted to your weight and age if you like, or set manually
-  * Six buddies that show your progress, a different one every day if you like, and your own
-    ones from buddy packs
-  * Quick pause/snooze mode, 7-day history with streaks, metric or imperial units, and autostart at login
-  * Light or OLED-friendly dark mode, in 11 languages
-  * Light on your computer: it sleeps whenever nothing moves
+  * Daily hydration target based on European reference values or customized to your own goal
+  * Multiple animated desktop companions that reflect your progress, plus support for custom companions
+  * Quick pause mode, 7-day hydration history, metric or imperial units, and optional autostart at login
+  * Light mode and OLED-friendly dark mode with multilingual support
+  * Lightweight and quiet: stays idle with zero CPU usage between animations
 adopt-info: sorbi
 base: core24
 grade: stable

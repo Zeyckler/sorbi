@@ -1,6 +1,6 @@
 [package]
 name = "sorbi"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.95"
 description = "A little desktop buddy that reminds you to drink water"
@@ -51,8 +51,9 @@ winit = { version = "0.30.13", default-features = false }
 maintainer = "Sorbi contributors"
 copyright = "2026, Sorbi contributors"
 extended-description = """\
-A small always-on-top desktop buddy that reminds you to drink water, paced to your schedule. \
-It hides between glasses and lives in the system tray."""
+Sorbi is a lightweight floating desktop application that reminds you to drink water throughout \
+your day. Click your buddy after each glass and it stays out of the way until your next \
+scheduled reminder."""
 section = "utils"
 priority = "optional"
 # The program loads the graphics and X11 libraries at run time, so they are listed by hand.

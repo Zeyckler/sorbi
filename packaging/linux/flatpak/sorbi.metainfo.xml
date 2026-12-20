@@ -21,19 +21,19 @@
     <name>Sorbi contributors</name>
   </developer>
   <description>
-    <p>Sorbi lives in a corner of your screen, above your windows, and gets thirsty when you fall behind. Click it every time you drink a glass: it hides and comes back when the next one is due, going by your schedule.</p>
-    <p xml:lang="es">Sorbi vive en una esquina de la pantalla, por encima de tus ventanas, y se pone sediento cuando vas con retraso. Haz clic cada vez que bebas un vaso: se esconde y vuelve cuando toca el siguiente, según tu horario.</p>
+    <p>Sorbi is a lightweight floating desktop application that reminds you to drink water throughout your day. Click your buddy after each glass and it stays out of the way until your next scheduled reminder.</p>
+    <p xml:lang="es">Sorbi es una aplicación ligera y flotante de escritorio que te recuerda beber agua durante el día. Haz clic en tu compañero cada vez que bebas un vaso y se apartará hasta tu siguiente recordatorio programado.</p>
     <ul>
-      <li>A daily goal from European reference values, adjusted to your weight and age if you like, or set manually</li>
-      <li xml:lang="es">Un objetivo diario a partir de los valores de referencia europeos, ajustado a tu peso y edad si quieres, o fijado manualmente</li>
-      <li>Six buddies that show your progress, a different one every day if you like, and your own ones from buddy packs</li>
-      <li xml:lang="es">Seis compañeros que enseñan tu progreso, uno distinto cada día si quieres, y los tuyos propios con paquetes de compañero</li>
-      <li>Quick pause/snooze mode, 7-day history with streaks, metric or imperial units, and autostart at login</li>
-      <li xml:lang="es">Modo pausa rápido, historial de 7 días con rachas, unidades métricas o imperiales e inicio automático con el sistema</li>
-      <li>Light or OLED-friendly dark mode, in 11 languages</li>
-      <li xml:lang="es">Modo claro o modo oscuro para pantallas OLED, en 11 idiomas</li>
-      <li>Light on your computer: it sleeps whenever nothing moves</li>
-      <li xml:lang="es">Ligero: duerme siempre que nada se mueve</li>
+      <li>Daily hydration target based on European reference values or customized to your own goal</li>
+      <li xml:lang="es">Objetivo diario de hidratación basado en valores de referencia europeos o personalizado a tu medida</li>
+      <li>Multiple animated desktop companions that reflect your progress, plus support for custom companions</li>
+      <li xml:lang="es">Varios compañeros animados de escritorio que reflejan tu progreso, con soporte para compañeros personalizados</li>
+      <li>Quick pause mode, 7-day hydration history, metric or imperial units, and optional autostart at login</li>
+      <li xml:lang="es">Modo pausa rápido, historial de hidratación de 7 días, unidades métricas o imperiales e inicio automático opcional</li>
+      <li>Light mode and OLED-friendly dark mode with multilingual support</li>
+      <li xml:lang="es">Modo claro y modo oscuro pensado para pantallas OLED, disponible en varios idiomas</li>
+      <li>Lightweight and quiet: stays idle with zero CPU usage between animations</li>
+      <li xml:lang="es">Ligero y silencioso: sin consumo de CPU cuando no hay animaciones</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.zeyckler.Sorbi.desktop</launchable>
@@ -77,6 +77,18 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.1" date="2026-12-20">
+      <description>
+        <p>Windows compatibility fix and unified store descriptions.</p>
+        <p xml:lang="es">Corrección de compatibilidad en Windows y descripciones unificadas en todas las tiendas.</p>
+        <ul>
+          <li>Windows builds now statically link the Visual C++ runtime so Sorbi launches on clean Windows installations without extra downloads</li>
+          <li xml:lang="es">Los ejecutables de Windows ahora incluyen el runtime de Visual C++ de forma estática para abrirse en cualquier Windows limpio sin descargas adicionales</li>
+          <li>Automated WinGet updates on future releases and unified descriptions across all app stores</li>
+          <li xml:lang="es">Actualizaciones automáticas en WinGet para futuras versiones y descripciones unificadas en todas las tiendas</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-20">
       <description>
         <p>A major quality-of-life update with pause mode, weekly tracking, custom goals, units, and more.</p>
