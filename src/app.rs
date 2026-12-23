@@ -1484,8 +1484,13 @@ impl eframe::App for App {
         }
         if self.saved.paused_until.is_some_and(|until| now >= until) {
             self.saved.paused_until = None;
-            if self.saved.stay && self.status(now).mood != Mood::Asleep {
-                self.show(t);
+            // The pause hid the buddy until now, which is not when the next glass is due.
+            match wake_after_pause(&self.saved, self.hidden, self.status(now).mood, now) {
+                Wake::Show => self.show(t),
+                // `now` brings it back with the reminder in the block below.
+                Wake::Remind => self.saved.hidden_until = Some(now),
+                Wake::WaitUntil(at) => self.saved.hidden_until = at,
+                Wake::Leave => {}
             }
         }
         let day = buddy_day(&self.saved.schedule, now);
@@ -1993,6 +1998,40 @@ fn buddy_day(schedule: &Schedule, now: NaiveDateTime) -> NaiveDate {
     schedule.last_start(now).unwrap_or(now).date()
 }
 
+/// What to do when a pause ends at `now`.
+#[derive(Debug, PartialEq)]
+enum Wake {
+    /// Nothing to change: outside the schedule, or the buddy is already in sight.
+    Leave,
+    /// Asked to stay in sight: back now, quietly.
+    Show,
+    /// Hidden with a glass already behind: back now, asking for it.
+    Remind,
+    /// Hidden and on pace: back when the next glass is due. `None` would mean no window ahead,
+    /// which cannot happen while one is open.
+    WaitUntil(Option<NaiveDateTime>),
+}
+
+/// A pause hides the buddy until it ends, which is not when the next glass is due: ask the pace,
+/// as `drink` does, unless a glass is already behind, when the reminder is due on the spot.
+/// Outside the schedule the buddy keeps waiting for its next window.
+fn wake_after_pause(saved: &Saved, hidden: bool, mood: Mood, now: NaiveDateTime) -> Wake {
+    if mood == Mood::Asleep {
+        Wake::Leave
+    } else if saved.stay {
+        Wake::Show
+    } else if !hidden {
+        // Cannot happen today: a pause always hides the buddy. It keeps this right if showing
+        // the buddy ever stops ending a pause.
+        Wake::Leave
+    } else if matches!(mood, Mood::Thirsty | Mood::Parched) {
+        Wake::Remind
+    } else {
+        let daily = hydration::daily_goal_ml(&saved.profile);
+        Wake::WaitUntil(hydration::comeback(now, &saved.drinks, &saved.schedule, daily, saved.glass_ml))
+    }
+}
+
 fn theme_preference(dark: Option<bool>) -> egui::ThemePreference {
     dark.map_or(egui::ThemePreference::System, |dark| egui::Theme::from_dark_mode(dark).into())
 }
@@ -2353,5 +2392,56 @@ mod tests {
             anim.advance(dt);
         }
         assert!((anim.clock - 0.064).abs() < 1e-9, "{}", anim.clock);
+    }
+
+    /// 2026-12-14 is a Monday: with the default schedule, a 2000 ml day and a 250 ml glass.
+    fn at(day: u32, h: u32, m: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, day).unwrap().and_hms_opt(h, m, 0).unwrap()
+    }
+
+    /// The state of such a day, with these drinks.
+    fn a_day_with(drinks: Vec<Drink>) -> Saved {
+        Saved { profile: Profile { goal_ml: Some(2000), ..Profile::default() }, drinks, ..Saved::default() }
+    }
+
+    #[test]
+    fn a_pause_ending_on_pace_waits_for_the_next_glass() {
+        let saved = a_day_with(vec![Drink { at: at(14, 10, 0), ml: 250 }]);
+        // the pause hid the buddy until 10:20, but nothing is due until 13:00
+        assert_eq!(wake_after_pause(&saved, true, Mood::Happy, at(14, 10, 20)), Wake::WaitUntil(Some(at(14, 13, 0))));
+        // a little behind is not a glass behind
+        assert_eq!(wake_after_pause(&saved, true, Mood::Fine, at(14, 12, 30)), Wake::WaitUntil(Some(at(14, 13, 0))));
+        // "Se queda a la vista": back at once, quietly
+        assert_eq!(wake_after_pause(&Saved { stay: true, ..saved }, true, Mood::Happy, at(14, 10, 20)), Wake::Show);
+    }
+
+    #[test]
+    fn a_pause_ending_a_glass_behind_asks_for_it_at_once() {
+        let saved = a_day_with(vec![]);
+        assert_eq!(wake_after_pause(&saved, true, Mood::Thirsty, at(14, 11, 5)), Wake::Remind);
+        // near the end of the window too, where the pace alone would wait for the next day
+        assert_eq!(wake_after_pause(&saved, true, Mood::Parched, at(14, 16, 40)), Wake::Remind);
+    }
+
+    #[test]
+    fn a_pause_ending_with_the_goal_met_waits_for_the_next_window() {
+        let drinks = (9..13).map(|h| Drink { at: at(14, h, 30), ml: 250 }).collect();
+        assert_eq!(wake_after_pause(&a_day_with(drinks), true, Mood::Done, at(14, 12, 40)), Wake::WaitUntil(Some(at(15, 9, 0))));
+    }
+
+    #[test]
+    fn a_pause_ending_outside_the_schedule_changes_nothing() {
+        let saved = a_day_with(vec![Drink { at: at(14, 10, 0), ml: 250 }]);
+        // the block that waits for the next window has it from here
+        assert_eq!(wake_after_pause(&saved, true, Mood::Asleep, at(14, 20, 0)), Wake::Leave);
+        assert_eq!(wake_after_pause(&Saved { stay: true, ..saved }, true, Mood::Asleep, at(14, 20, 0)), Wake::Leave);
+    }
+
+    #[test]
+    fn a_buddy_in_sight_stays_as_it_is() {
+        // cannot happen today (a pause always hides the buddy); see wake_after_pause
+        let saved = a_day_with(vec![]);
+        assert_eq!(wake_after_pause(&saved, false, Mood::Happy, at(14, 10, 20)), Wake::Leave);
+        assert_eq!(wake_after_pause(&saved, false, Mood::Parched, at(14, 16, 40)), Wake::Leave);
     }
 }
